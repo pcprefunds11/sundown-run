@@ -19,6 +19,8 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 - **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.
 - **Medals:** gold, silver and bronze times on every map.
 - **Riders:** eight to choose from.
+- **Music:** every map has its own easy-going tune, with local colour such as bamboo flute in Bandarban and dotara and tabla in Chattogram. The beat lands on "Go" and opens up with speed and nitro.
+- **Sound:** wind, wheels, slides, flapping cloth, passing cars with horns, crowd, and the sea, rain, wind or birds of each place. Music and effects have their own volume.
 
 | Map | Place | What to expect |
 |---|---|---|
@@ -45,7 +47,7 @@ Publishing starts once the repository is public (GitHub Pages needs that on the 
 ```
 npm install
 npm run dev      # http://localhost:5173
-npm test         # rules, rivals, nitro, medals, every road, network messages
+npm test         # rules, rivals, nitro, medals, every road, the tunes, network messages
 npm run build
 ```
 
@@ -56,7 +58,7 @@ npm run build
 | Folder | What it does |
 |---|---|
 | `src/core` | The twelve maps (`courses.ts` holds each one's road, light, weather, plants, town and traffic) and road geometry. No graphics. |
-| `src/game` | Riding physics (`TUNE` holds every handling number), traffic, rivals, scoring, controls, sound |
+| `src/game` | Riding physics (`TUNE` holds every handling number), traffic, rivals, scoring, controls, sound (`audio.ts`), music (`songs.ts` holds the notes, `music.ts` plays them). No recordings: everything is generated. |
 | `src/net` | Online rooms and message checks |
 | `src/render` | Everything you see. Roads, land, towns, vehicles and weather are generated in code. |
 | `src/assets` | Rider models, cloth, leaf and ground pictures, map previews. Sources in `CREDITS.md`. |

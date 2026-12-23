@@ -6,7 +6,7 @@ import './ui/style.css';
 import * as THREE from 'three';
 import { COURSES, COURSE_LIST, type CourseId } from './core/courses';
 import { clamp01, damp } from './core/math';
-import { Sound } from './game/audio';
+import { Sound, type Passing } from './game/audio';
 import { Controls } from './game/input';
 import { NO_INPUT, crashRider, newRider, stepRider, type Input, type Rider } from './game/physics';
 import { RIVALS, driveRival, laneFor } from './game/rivals';
@@ -33,7 +33,7 @@ const params = new URLSearchParams(location.search);
 const online = !import.meta.env.VITE_SOLO;
 
 class Game {
-  stage: Stage; hud = new Hud(); sound = new Sound(save.muted); controls: Controls;
+  stage: Stage; hud = new Hud(); sound = new Sound(save.muted, save); controls: Controls;
   mode: Mode = 'menu'; paused = false;
   me = newRider(); input: Input = { ...NO_INPUT }; scoring = new Scoring(); traffic!: Traffic;
   t = 0; seed = 1; finish: number | null = null;
@@ -50,13 +50,13 @@ class Game {
     this.controls = new Controls($('pad'), $('t-tuck'), $('t-slide'), $('t-nitro'), $('knob'));
     const touch = () => document.body.classList.toggle('touching', this.controls.touch); this.controls.onTouch = touch; touch();
     $('t-pause').addEventListener('click', () => this.pause(true));
-    addEventListener('pointerdown', () => this.sound.unlock()); addEventListener('keydown', (e) => this.key(e));
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.mode === 'race' && !this.room) this.pause(true); });
+    for (const e of ['pointerdown', 'pointerup', 'touchend']) addEventListener(e, () => this.sound.unlock()); addEventListener('keydown', (e) => this.key(e));
+    document.addEventListener('visibilitychange', () => { this.sound.sleep(document.hidden); if (document.hidden && this.mode === 'race' && !this.room) this.pause(true); });
     addEventListener('pagehide', () => this.room?.leave());
     this.load(save.course);
   }
 
-  private load(c: CourseId) { this.stage.setCourse(c); this.traffic = new Traffic(this.stage.world.track, this.seed); this.stage.setTraffic(this.traffic); }
+  private load(c: CourseId) { this.stage.setCourse(c); this.sound.at(c); if (this.mode === 'menu') this.sound.calm(); this.traffic = new Traffic(this.stage.world.track, this.seed); this.stage.setTraffic(this.traffic); }
   get track() { return this.stage.world.track; }
   get course() { return this.track.course.id; }
 
@@ -64,8 +64,8 @@ class Game {
   private begin(c: CourseId, seed: number, lane: number, inSecs: number) {
     this.startAt = performance.now() + inSecs * 1000; this.seed = seed; if (c !== this.course) this.stage.setCourse(c);
     this.traffic = new Traffic(this.track, seed); this.stage.setTraffic(this.traffic);
-    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs); this.acc = 0; this.coast = 0;
-    this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show('');
+    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs) + 1; this.acc = 0; this.coast = 0;
+    this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show(''); this.sound.drop(c, this.room ? (this.startAt - performance.now()) / 1000 : inSecs);
   }
   solo(i = Math.min(save.beaten, RIVALS.length - 1), c: CourseId = save.course) {
     if (c !== this.course) { store({ course: c }); this.setCourse(c, () => this.solo(i, c)); return; }
@@ -117,7 +117,7 @@ class Game {
   leaveRoom() { this.room?.leave(); this.room = null; this.toMenu(); }
 
   toMenu() {
-    if (this.room) { this.mode = 'menu'; this.hud.big(''); this.show('room'); return; }
+    this.sound.calm(); if (this.room) { this.mode = 'menu'; this.hud.big(''); this.show('room'); return; }
     this.mode = 'menu'; this.paused = false; this.clearOthers(); this.hud.big(''); this.hud.place(''); this.t = 0; this.show('menu');
   }
   next() { if (this.room) { if (this.room.isHost && this.room.state.phase === 'lobby') this.room.start(); else this.toMenu(); } else this.solo(); }
@@ -161,7 +161,7 @@ class Game {
       const before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro; stepRider(me, this.input, track, STEP, draft);
       if (traffic.hits(me, t)) crashRider(me);
       if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
-      this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points();
+      this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points(this.scoring.note.times);
       if (me.burning && !lit) { this.sound.ignite(); this.stage.bump(0.35); } if (tank < 1 && me.nitro >= 1) this.sound.full();
       if (me.s >= track.length) this.crossLine();
     } else { // roll out, arms up
@@ -222,8 +222,13 @@ class Game {
       o.tag.hidden = !on; if (on) { o.tag.style.transform = `translate(${((p.x + 1) / 2) * innerWidth}px, ${((1 - p.y) / 2) * innerHeight}px) translate(-50%, -100%)`; const s = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== s) o.tag.textContent = s; }
     }
     if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? '' : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
-    let near = 0; for (const c of this.traffic.cars) near = Math.max(near, 1 - Math.abs(this.traffic.at(c, Math.max(0, this.t)) - me.s) / 26);
-    this.sound.frame(this.t < 0 || this.paused ? 0 : me.v, me.tuck, me.crash > 0 ? 0 : me.slide, me.offroad || me.crash > 0, clamp01(near), true, me.boost);
+    this.sound.frame({ v: this.t < 0 || (this.paused && !this.room) ? 0 : me.v, tuck: me.tuck, slide: me.crash > 0 ? 0 : me.slide, rough: me.offroad || me.crash > 0, boost: me.boost, push: me.push, riding: this.t >= 0 && !(this.paused && !this.room), muffled: this.paused || me.crash > 0, racing: this.mode === 'race', combo: this.mode === 'race' ? this.scoring.times : 1, car: this.nearestCar() });
+  }
+
+  private nearestCar(): Passing | null {
+    const t = Math.max(0, this.t), me = this.me; let best: Passing | null = null;
+    this.traffic.cars.forEach((c, id) => { const gap = this.traffic.at(c, t) - me.s; if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { id, gap, closing: me.v - c.speed, side: c.d - me.d, big: c.kind === 'bus' || c.kind === 'truck', inYourWay: Math.abs(c.d - me.d) < 1.7 }; });
+    return best;
   }
 
   private menuFrame(dt: number) {
@@ -231,7 +236,7 @@ class Game {
     this.stage.clearRiders(new Set(['me']));
     this.stage.placeRider('me', save.look, { s: 24, d: 1.3, psi: 0 }, { v: 0, lat: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, push: 0, crash: 0, cheer: false, idle: true }, dt);
     this.stage.showcase(24, 1.3, 0.28 + Math.sin(this.angle) * 0.3, wide ? 3.3 : 4, 0.8, wide ? -0.95 : 0); this.stage.render(dt, 0, 24);
-    this.sound.frame(3, 0, 0, false, 0, false);
+    this.sound.frame({ v: 3, tuck: 0, slide: 0, rough: false, boost: 0, push: 0, riding: false, muffled: false, racing: false, combo: 1, car: null });
   }
 
   // ---- Screens ----
@@ -241,7 +246,7 @@ class Game {
     ui.replaceChildren(...(s === 'menu' ? [this.menu()] : s === 'room' ? [this.lobby()] : s === 'pause' ? [this.pauseMenu()] : s === 'result' ? [this.result()] : s === 'busy' ? [this.wait()] : []));
     if (typing) document.getElementById(typing)?.focus();
   }
-  private btn(text: string, on: () => void, cls = 'btn', extra: Record<string, unknown> = {}) { return h('button', { class: cls, type: 'button', onclick: () => { this.sound.unlock(); on(); }, ...extra }, text); }
+  private btn(text: string, on: () => void, cls = 'btn', extra: Record<string, unknown> = {}) { return h('button', { class: cls, type: 'button', onclick: () => { this.sound.unlock(); this.sound.click(); on(); }, ...extra }, text); }
   /** Twelve picture cards: a grid on a computer, a strip to swipe on a phone. */
   private courses(pick: (c: CourseId) => void, cur: CourseId, off = false) {
     const at = $('maps')?.scrollLeft, list = h('div', { class: 'maps', id: 'maps', role: 'group', 'aria-label': 'Choose a road' }, ...COURSE_LIST.map((c) => {
@@ -279,9 +284,13 @@ class Game {
     return h('div', {}, h('div', { class: 'keys' }, ...([['A D', 'steer'], ['W', 'tuck'], ['S', 'slide'], ['Shift', 'nitro'], ['R', 'restart']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t))),
       h('p', { class: 'only-touch' }, 'Drag your left thumb to steer. Hold Tuck to go faster, Slide to brake into bends and Nitro to fire the bottles in your hands.'), h('p', { class: 'tip' }, 'Nitro refills while you ride. Slides and close passes fill it faster.'));
   }
+  private volumes() {
+    const bar = (text: string, k: 'music' | 'fx') => { const i: HTMLInputElement = h('input', { type: 'range', id: 'vol-' + k, min: 0, max: 100, step: 5, value: String(Math.round(save[k] * 100)), oninput: () => { store({ [k]: Number(i.value) / 100 }); this.sound.unlock(); this.sound.volume(save.music, save.fx); }, onchange: () => { if (k === 'fx') this.sound.click(); } }); return h('label', { class: 'vol' }, text, i); };
+    return [this.btn(save.muted ? 'Sound off' : 'Sound on', () => this.mute(), 'btn text'), ...(save.muted ? [] : [bar('Music', 'music'), bar('Effects', 'fx')])];
+  }
   private settings() {
     const q = (['auto', 'low', 'medium', 'high'] as const), cur = save.quality;
-    return h('div', { class: 'row' }, this.btn(save.muted ? 'Sound off' : 'Sound on', () => this.mute(), 'btn text'),
+    return h('div', { class: 'row' }, ...this.volumes(),
       this.btn(`Graphics ${cur}`, () => { store({ quality: q[(q.indexOf(cur) + 1) % q.length] }); location.reload(); }, 'btn text'));
   }
   private wait() { return h('section', { class: 'screen' }, h('h1', {}, 'Sundown Run'), h('p', { role: 'status' }, this.busy), h('div', { class: 'row' }, this.btn('Cancel', () => { this.attempt++; this.show('menu'); }))); }
@@ -303,7 +312,7 @@ class Game {
   }
   private pauseMenu() {
     return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.solo(this.rival?.i, this.course)), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
-      h('div', { class: 'row' }, this.btn(save.muted ? 'Sound off' : 'Sound on', () => this.mute(), 'btn text')));
+      h('div', { class: 'row' }, ...this.volumes()), h('p', {}, `Playing: ${this.sound.title}`));
   }
   private result() {
     const time = this.finish ?? 0, goal = medalTimes(this.track), next = this.medal === 'gold' ? null : this.medal === 'silver' ? 0 : this.medal === 'bronze' ? 1 : 2;
