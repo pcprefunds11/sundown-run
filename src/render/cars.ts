@@ -119,7 +119,7 @@ export class Cars {
     for (const c of traffic.cars) {
       const g = vehicle(c.kind), m = new THREE.Group();
       const add = (geo: THREE.BufferGeometry | null, mat: THREE.Material, cast = false) => { if (!geo) return; const o = new THREE.Mesh(geo, mat); o.castShadow = cast; o.receiveShadow = cast; m.add(o); };
-      add(g.paint, paints[c.color], true); add(g.glass, mats.glass); add(g.dark, mats.dark, true); add(g.chrome, mats.chrome); add(g.red, mats.red); add(g.lamp, mats.lamp); add(g.pale, mats.pale, true);
+      add(g.paint, paints[c.color], true); add(g.glass, mats.glass); add(g.dark, mats.dark, true); add(g.chrome, mats.chrome); if (g.chrome) m.children[m.children.length - 1].userData.fine = true; add(g.red, mats.red); add(g.lamp, mats.lamp); add(g.pale, mats.pale, true);
       if (beam) { const o = new THREE.Mesh(beamPlane, beam); o.position.set(0, 0.03, -SIZE[c.kind].s); m.add(o); }
       this.meshes.push(m); this.group.add(m);
     }
@@ -128,8 +128,9 @@ export class Cars {
   update(t: number, viewerS: number) {
     this.traffic.cars.forEach((c, i) => {
       const s = this.traffic.at(c, t), m = this.meshes[i];
-      m.visible = s > viewerS - 40 && s < viewerS + 700 && s < this.track.end - 5 && s > -130;
+      m.visible = s > viewerS - 40 && s < viewerS + 420 && s < this.track.end - 5 && s > -130;
       if (!m.visible) return;
+      const near = s < viewerS + 120; if (m.userData.near !== near) { m.userData.near = near; for (const o of m.children) if (o.userData.fine) o.visible = near; }
       const dir = Math.sign(c.speed);
       this.track.point(s - 1.4, c.d, this.p); this.track.point(s + 1.4, c.d, this.q);
       m.position.copy(this.p).add(this.q).multiplyScalar(0.5);

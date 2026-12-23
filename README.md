@@ -1,6 +1,6 @@
 # Sundown Run
 
-Downhill longboard racing in the browser. Tuck for speed, slide into the bends, dodge traffic, and race up to 8 people online. Works on phones and computers with nothing to install.
+Downhill longboard racing in the browser. Tuck for speed, slide into the bends, fire the nitro in your hands, dodge traffic, and race up to 8 people online on twelve roads around the world. Works on phones and computers with nothing to install.
 
 ## Play
 
@@ -8,12 +8,31 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 |---|---|---|---|
 | Steer | A D or arrows | drag left thumb | left stick |
 | Tuck (faster) | W or up | Tuck | RT or A |
-| Slide (brake, tighter turns, points) | S, down, Shift or Space | Slide | LT or B |
+| Slide (brake, tighter turns, points) | S, down or Space | Slide | LT or B |
+| Nitro | Shift or E (hold) | Nitro (hold) | RB or X |
 | Restart / pause / sound | R / Esc / M | pause button | |
 
 - **Solo:** four rivals. Beat one to unlock the next.
 - **Online:** *Quick race* finds a public room and starts by itself with two riders. *Make a room* gives a code and link for friends.
-- **Courses:** the coast and the canyon.
+- **Nitro:** a full tank burns for about 3 seconds and refills by itself in about 20 seconds of riding. Slides and close passes fill it sooner.
+- **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.
+- **Medals:** gold, silver and bronze times on every map.
+- **Riders:** eight to choose from.
+
+| Map | Place | What to expect |
+|---|---|---|
+| Sunset Coast | California | fast sweepers above the sea |
+| Dust Canyon | Arizona | tight bends between rock walls |
+| Bandarban | Bangladesh | hill road above the clouds |
+| Chattogram | Bangladesh | city streets down to the port |
+| Neon Hill | Tokyo | rainy night |
+| Morro Alto | Rio | painted hillside houses |
+| Fog Street | San Francisco | steep city street, the red bridge ahead |
+| Edelpass | Switzerland | green pass below the snow |
+| White Cliffs | Santorini | white villages over the sea |
+| Aurora Pass | Iceland | snow under the northern lights |
+| Atlas Road | Morocco | red desert mountains |
+| Maple Shore | Nova Scotia | autumn forest by the ocean |
 
 ## Publishing (all on GitHub, no laptop needed)
 
@@ -25,20 +44,21 @@ Publishing starts once the repository is public (GitHub Pages needs that on the 
 ```
 npm install
 npm run dev      # http://localhost:5173
-npm test         # rules, rivals, network messages
+npm test         # rules, rivals, nitro, medals, every road, network messages
 npm run build
 ```
 
-`/look.html?course=canyon&s=300&pose=slide` renders one fixed moment, for checking visuals (dev server only).
+`/look.html?course=bandarban&s=300&pose=boost` renders one fixed moment, for checking visuals (dev server only).
 
 ## How it fits together
 
 | Folder | What it does |
 |---|---|
-| `src/core` | Courses and road geometry. No graphics. |
+| `src/core` | The twelve maps (`courses.ts` holds each one's road, light, weather, plants, town and traffic) and road geometry. No graphics. |
 | `src/game` | Riding physics (`TUNE` holds every handling number), traffic, rivals, scoring, controls, sound |
 | `src/net` | Online rooms and message checks |
-| `src/render` | Everything you see. All models and textures are generated in code, so there are no asset files. |
+| `src/render` | Everything you see. Roads, land, towns, vehicles and weather are generated in code. |
+| `src/assets` | Rider models, cloth, leaf and ground pictures, map previews. Sources in `CREDITS.md`. |
 | `src/ui` | Menus and on-screen display |
 
 **Online play** is peer to peer (WebRTC). The player who opens a room relays messages for the others, so there is no game server to run or pay for. The free public [PeerJS](https://peerjs.com) service is only used to introduce players to each other. To use your own, build with `VITE_PEER_HOST=host:port`. Traffic is worked out from the race clock and a shared seed, so it is identical for everyone without being sent.

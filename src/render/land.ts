@@ -117,6 +117,20 @@ function groundMaterial(noise: THREE.Texture, T: Theme) {
   });
 }
 
+const STRIP = 4;
+/** Corner points of the ground beside the road: rows along it, columns across it. */
+export function strip(land: Land) {
+  const track = land.track, p = { x: 0, y: 0, z: 0 }, q = { s: 0, d: 0, over: 0 }, W = LAT.length, rows = Math.floor((track.end + LEAD_IN - 4) / STRIP) + 1, pos = new Float32Array(rows * W * 3);
+  for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
+    const i = (r * W + j) * 3, far = Math.abs(LAT[j]); track.point(-LEAD_IN + r * STRIP, LAT[j], p); pos[i] = p.x; pos[i + 2] = p.z;
+    if (far <= EDGE) { pos[i + 1] = p.y - 0.09; continue; }
+    // On the inside of a bend the outer columns reach across to another stretch of road. They dive under it there.
+    track.nearest(p.x, p.z, q); const crossed = q.over ? 0 : far - Math.abs(q.d);
+    pos[i + 1] = land.height(p.x, p.z) - (j === 0 || j === W - 1 ? 14 : 0) - Math.min(70, Math.max(0, crossed - 0.5) * 0.9);
+  }
+  return { pos, rows, W };
+}
+
 export function buildLand(land: Land, noise: THREE.Texture) {
   const group = new THREE.Group(), track = land.track, T = land.theme, G = T.ground, C = (x: string) => new THREE.Color(x);
   const mat = groundMaterial(noise, T);
@@ -134,16 +148,7 @@ export function buildLand(land: Land, noise: THREE.Texture) {
   };
 
   // Detailed strip beside the road, in chunks so that off-screen parts are skipped.
-  const p = { x: 0, y: 0, z: 0 }, W = LAT.length, STEP = 4;
-  const rows = Math.floor((track.end + LEAD_IN - 4) / STEP) + 1;
-  const pos = new Float32Array(rows * W * 3), col = new Float32Array(rows * W * 3), info = new Float32Array(rows * W * 3);
-  for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
-    track.point(-LEAD_IN + r * STEP, LAT[j], p);
-    const i = (r * W + j) * 3;
-    pos[i] = p.x; pos[i + 2] = p.z;
-    const outer = j === 0 || j === W - 1;
-    pos[i + 1] = Math.abs(LAT[j]) <= EDGE ? p.y - 0.09 : land.height(p.x, p.z) - (outer ? 14 : 0);
-  }
+  const W = LAT.length, STEP = STRIP, { pos, rows } = strip(land), col = new Float32Array(rows * W * 3), info = new Float32Array(rows * W * 3);
   const nor = new Float32Array(pos.length), A = new THREE.Vector3(), B = new THREE.Vector3();
   const at = (r: number, j: number) => (Math.max(0, Math.min(rows - 1, r)) * W + Math.max(0, Math.min(W - 1, j))) * 3;
   for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
@@ -174,7 +179,7 @@ export function buildLand(land: Land, noise: THREE.Texture) {
     const x = gp.getX(i) + ox, z = gp.getZ(i) + oz;
     track.nearest(x, z, q); right.push(q.d > 0);
     const under = Math.abs(q.d) < 370 && !q.over && q.s > -LEAD_IN + 1;
-    gp.setXYZ(i, x, land.height(x, z) - (under ? 26 + 40 * (1 - Math.abs(q.d) / 370) : 0), z);
+    gp.setXYZ(i, x, land.height(x, z) - (under ? 34 + 50 * (1 - Math.abs(q.d) / 370) : 0), z);
   }
   g.computeVertexNormals();
   const gn = g.attributes.normal, gc = new Float32Array(gp.count * 3), gi = new Float32Array(gp.count * 3);

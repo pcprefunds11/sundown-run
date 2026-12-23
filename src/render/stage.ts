@@ -24,7 +24,7 @@ const Q = {
   high: { dpr: 2, samples: 4, blur: 11, rays: true, shadow: 2048, grass: 95000, reach: 230, plants: 1.1, sky: 4096, forest: 16000, town: 1 },
 };
 
-interface World { track: Track; land: Land; group: THREE.Group; lamps: Lamp[] }
+interface World { track: Track; land: Land; group: THREE.Group; lamps: Lamp[]; far: THREE.InstancedMesh[] }
 export interface CameraTarget { s: number; d: number; v: number; psi: number; lat: number; slide: number; boost?: number }
 
 export class Stage {
@@ -92,7 +92,8 @@ export class Stage {
     if (T.poles) group.add(buildPoles(land));
     if (lit.lamps.length) for (let i = 0; i < 3; i++) { const b = new THREE.PointLight(T.lampColor ?? '#ffd9a0', 0, 26, 1.7); this.bulbs.push(b); scene.add(b); }
     group.traverse((o) => { if (!(o as THREE.InstancedMesh).isInstancedMesh) o.updateMatrix(); });
-    this.world = { track, land, group, lamps: lit.lamps }; scene.add(group); this.cam.ready = false; return this.world;
+    const far: THREE.InstancedMesh[] = []; group.traverse((o) => { if (o.userData.reach) far.push(o as THREE.InstancedMesh); });
+    this.world = { track, land, group, lamps: lit.lamps, far }; scene.add(group); this.cam.ready = false; return this.world;
   }
 
   setTraffic(t: Traffic) {
@@ -161,6 +162,7 @@ export class Stage {
     this.sky?.mesh.position.copy(cam.position); this.ocean?.position.set(cam.position.x, 0, cam.position.z); this.weather?.follow(cam.position);
     // The three street lamps nearest to the rider really light things up.
     if (this.bulbs.length) { const l = this.world.lamps, gap = l[1].s - l[0].s, first = Math.floor((focusS - l[0].s) / gap); this.bulbs.forEach((b, i) => { const q = l[Math.max(0, Math.min(l.length - 1, first + i))]; b.position.copy(q.at); b.intensity = 150 * smoothstep(gap * 1.9, gap * 0.75, Math.abs(q.s - focusS - gap * 0.45)); }); }
+    for (const o of this.world.far) { const b = o.boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < o.userData.reach * (this.quality === 'low' ? 0.65 : 1); }
     const reach = Q[this.quality].reach, grass = this.world.group.getObjectByName('grass');
     if (grass) for (const o of grass.children) { const b = (o as THREE.InstancedMesh).boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < reach; }
     // Shadow window follows the view, snapped to whole texels so edges do not crawl.

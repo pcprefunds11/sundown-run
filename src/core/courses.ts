@@ -242,7 +242,7 @@ export const COURSES: Record<CourseId, Course> = {
     race: [seg(110, 0, .11), seg(96, 72, .1), seg(80, 0, .12), seg(90, -84, .1), seg(130, 14, .12), seg(80, -62, .1), seg(120, 0, .12), seg(90, 88, .1), seg(70, 0, .12), seg(92, -76, .1), seg(150, 0, .13), seg(88, 54, .1), seg(170, 0, .12)],
     runout: [seg(240, 10, .08), seg(140, 0, .1)],
     theme: {
-      light: { az: 58, el: 22, color: [1, .76, .52], power: 6.6, ambient: .58 },
+      light: { az: -46, el: 26, color: [1, .76, .52], power: 6.6, ambient: .58 },
       sky: { top: [.025, .14, .42], mid: [.15, .40, .72], low: [.86, .74, .62], glow: [1, .74, .46], cloud: .34, heavy: .25 },
       haze: { color: [.66, .58, .54], density: .00024, glow: .65 }, exposure: .97,
       left: { kind: 'valley', drop: 54, run: 200 }, right: { kind: 'wall', amp: [5, 30] }, hills: { height: 780, from: 220, to: 1500, snow: 720 },

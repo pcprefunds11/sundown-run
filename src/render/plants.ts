@@ -56,9 +56,9 @@ class Scatter {
     if (!this.cells.has(k)) this.cells.set(k, []);
     this.cells.get(k)!.push({ m, c });
   }
-  build(geos: THREE.BufferGeometry[], mat: THREE.Material, shadow: boolean, group: THREE.Group, depth?: THREE.Material) {
+  build(geos: THREE.BufferGeometry[], mat: THREE.Material, shadow: boolean, group: THREE.Group, depth?: THREE.Material, reach: (kind: number) => number = () => 0) {
     for (const [k, list] of this.cells) {
-      const mesh = new THREE.InstancedMesh(geos[+k.split('|')[1]], mat, list.length);
+      const kind = +k.split('|')[1], mesh = new THREE.InstancedMesh(geos[kind], mat, list.length); mesh.userData.reach = reach(kind); // metres beyond which it is too small to notice
       list.forEach((it, i) => { mesh.setMatrixAt(i, it.m); mesh.setColorAt(i, it.c); });
       mesh.computeBoundingSphere(); mesh.castShadow = shadow; mesh.receiveShadow = true;
       if (depth) mesh.customDepthMaterial = depth;
@@ -229,8 +229,8 @@ export function buildTrees(land: Land, density: number) {
         leaves[models[k].tex === models[0].tex ? 0 : 1].add(at, k, m, mute(a.clone().lerp(b, r()).multiplyScalar(0.72 + r() * 0.34), 0.26));
       }
     }
-    wood.build(models.map((m) => m.wood!), bark, true, group);
-    leaves.forEach((sc, i) => { const tex = models.find((m) => (m.tex === models[0].tex) === !i)?.tex; if (!tex) return; const map = leafSheet(tex); sc.build(models.map((m) => m.leaf), leafMaterial(map), true, group, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.36 })); });
+    const reach = () => (small ? 260 : 650); wood.build(models.map((m) => m.wood!), bark, true, group, undefined, reach);
+    leaves.forEach((sc, i) => { const tex = models.find((m) => (m.tex === models[0].tex) === !i)?.tex; if (!tex) return; const map = leafSheet(tex); sc.build(models.map((m) => m.leaf), leafMaterial(map), true, group, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.36 }), reach); });
   }
   return group;
 }
@@ -308,7 +308,7 @@ export function buildRocks(land: Land, density: number) {
     const add = (s: number, d: number, size: number, tall = 1) => {
       size *= R.size; track.point(s, d, p); if (Math.abs(track.nearest(p.x, p.z).d) < ROAD_HALF + size * 0.95 + 0.9) return;
       const y = land.height(p.x, p.z); if (y < 0) return;
-      sc.add(s, Math.floor(r() * 4) + (size < 0.3 ? 0 : size < 1.1 ? 4 : 8), place(p.x, y + size * 0.12 * tall, p.z, r() * 6.283, size, size * tall, (r() - 0.5) * 0.4), white.clone().multiplyScalar(0.8 + r() * 0.4));
+      sc.add(s, Math.floor(r() * 2) + (size < 0.3 ? 0 : size < 1.1 ? 4 : 8), place(p.x, y + size * 0.12 * tall, p.z, r() * 6.283, size, size * tall, (r() - 0.5) * 0.4), white.clone().multiplyScalar(0.8 + r() * 0.4));
     };
     if (R.wall) {
       for (let s = -60; s < track.end; s += 0.95 / density) { if (noise2(s * 0.017, 2) < 0.36) continue; add(s, ROAD_HALF + 3.4 + r() * 17, 1 + r() * r() * 4.2, 0.85 + r() * 0.7); }
@@ -318,7 +318,7 @@ export function buildRocks(land: Land, density: number) {
       for (let s = -60; s < track.end; s += 9 / density) add(s, -(ROAD_HALF + 2 + r() * 26), 0.25 + r() * r() * 1.4);
     }
     for (let s = -60; s < track.end; s += 1.9 / density) add(s, (r() < 0.5 ? -1 : 1) * (ROAD_HALF + 1 + r() * 2.7), 0.05 + r() * 0.13);
-    sc.build(geos, rockMaterial(R.color), true, group);
+    sc.build(geos, rockMaterial(R.color), true, group, undefined, (k) => [70, 210, 900][k >> 2]);
   }
   if (T.extras?.includes('stacks')) group.add(seaStacks(track.x[track.n - 1], track.z[track.n - 1]));
   return group;

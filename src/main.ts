@@ -213,7 +213,7 @@ class Game {
     let ahead = 0;
     for (const o of this.others.values()) {
       const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, o.cheer || (o.id === 'rival' && this.rival?.finish != null)), dt); if (o.r.s > me.s || (o.finish !== null && this.finish === null)) ahead++;
-      model.root.visible = Math.abs(o.r.s - me.s) < 500;
+      model.root.visible = Math.abs(o.r.s - me.s) < 500 && model.root.position.distanceTo(stage.camera.position) > 2.1; // never fill the whole view
     }
     stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
     stage.render(dt, Math.max(0, this.t), me.s);
