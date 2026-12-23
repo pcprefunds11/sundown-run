@@ -18,7 +18,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 ## Publishing (all on GitHub, no laptop needed)
 
 Every push to `main` runs the tests, builds the game and publishes it with GitHub Pages (`.github/workflows/deploy.yml`).
-One-time setting: **Settings → Pages → Source → GitHub Actions**. GitHub Pages needs a public repository on the free plan.
+Publishing starts once the repository is public (GitHub Pages needs that on the free plan) and **Settings → Pages → Source** is set to **GitHub Actions**. While it is private, only the tests and build run.
 
 ## Development
 
