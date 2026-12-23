@@ -29,6 +29,14 @@ describe.each(ids)('%s', (id) => {
   it('always goes downhill', () => {
     for (let s = 1; s < track.end; s++) expect(track.frame(s).y).toBeLessThan(track.frame(s - 1).y);
   });
+  it('is a real hill: steep all the way, with no long straights', () => {
+    let straight = 0, drop = track.frame(0).y - track.frame(track.length).y;
+    expect(drop / track.length).toBeGreaterThan(0.25);
+    for (let s = 0; s < track.length; s++) {
+      expect(track.frame(s).grade).toBeGreaterThan(0.18);
+      straight = Math.abs(track.frame(s).curve) < 0.002 ? straight + 1 : 0; expect(straight).toBeLessThan(45);
+    }
+  });
   it('maps (s, d) to the world and back', () => {
     for (let s = 5; s < track.length; s += 97) for (const d of [-20, -4, 3, 20]) {
       const n = track.nearest(track.point(s, d, { x: 0, y: 0, z: 0 }).x, track.point(s, d, { x: 0, y: 0, z: 0 }).z);

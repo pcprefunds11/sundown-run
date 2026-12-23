@@ -1,7 +1,7 @@
 export interface Segment {
   /** metres */ len: number;
   /** total degrees turned over the segment, positive = right */ turn: number;
-  /** downhill slope, 0.1 = 10% */ grade: number;
+  /** downhill slope, 0.2 = 20%. Longboards need a real hill: keep it above 0.2. */ grade: number;
 }
 export type CourseId = 'coast' | 'canyon' | 'bandarban' | 'chattogram' | 'tokyo' | 'rio' | 'sanfran' | 'alps' | 'santorini' | 'iceland' | 'morocco' | 'cabot';
 type RGB = [number, number, number];
@@ -49,27 +49,28 @@ const TROPIC: Theme['sky'] = { top: [.05, .17, .40], mid: [.26, .48, .70], low: 
 export const COURSES: Record<CourseId, Course> = {
   coast: {
     id: 'coast', name: 'Sunset Coast', place: 'California', blurb: 'Fast sweepers above the sea', level: 1, heading: 0, endHeight: 9, seed: 11,
-    race: [seg(90, 0, .11), seg(130, 48, .11), seg(50, 0, .1), seg(120, -62, .1), seg(100, 0, .12), seg(74, 68, .1), seg(80, -12, .12), seg(88, -78, .09), seg(85, 0, .12), seg(78, 66, .1), seg(145, 0, .12), seg(120, -40, .09), seg(170, 10, .11)],
-    runout: [seg(230, 6, .09), seg(150, 0, .17)],
+    race: [seg(45, -22, .344), seg(45, 22, .251), seg(130, 62, .259), seg(45, 0, .267), seg(120, -62, .235), seg(50, -23, .375), seg(50, 23, .274), seg(74, 68, .235), seg(40, 12, .375), seg(40, -21, .274), seg(88, -78, .212), seg(42, -21, .375), seg(43, 21, .274), seg(78, 66, .235), seg(36, -20, .341), seg(73, 39, .38), seg(36, -20, .274), seg(120, -52, .212), seg(42, -23, .279), seg(86, 46, .351), seg(42, -23, .251)],
+    runout: [seg(115, 19, .186), seg(115, -13, .186), seg(75, 21, .333), seg(75, -21, .333)],
     theme: {
       light: { az: 16.7, el: 13.7, color: [1, .74, .47], power: 6.4, ambient: .5 },
-      sky: { top: [.030, .115, .34], mid: [.13, .32, .62], low: [.70, .69, .66], glow: [1, .72, .42], cloud: .66, heavy: 1 },
-      haze: { color: [.44, .54, .64], density: .00013, glow: .75 }, exposure: 1,
-      left: { kind: 'sea' }, right: { kind: 'bank', amp: [1, 19] }, hills: { height: 330, from: 90, to: 1000 }, sea: true,
-      ground: { base: '#7d5c2f', alt: '#94743f', green: '#4a4620', dirt: '#5b3f25', rock: '#4a4038', verge: '#66543f', shrub: '#1d1f0d', shrubs: .6 },
-      grass: { amount: 1.15, height: 1, a: '#a87836', b: '#c39a56', c: '#5f5a22', bare: .16 },
+      sky: { top: [.018, .100, .36], mid: [.09, .30, .66], low: [.68, .70, .70], glow: [1, .72, .42], cloud: .74, heavy: 1 },
+      haze: { color: [.32, .47, .66], density: .00011, glow: .62 }, exposure: 1,
+      left: { kind: 'sea' }, right: { kind: 'bank', amp: [1, 19] }, hills: { height: 190, from: 140, to: 1300 }, sea: true,
+      ground: { base: '#7d5c2f', alt: '#94743f', green: '#4a4620', dirt: '#5b3f25', rock: '#4a4038', verge: '#75592f', shrub: '#1d1f0d', shrubs: 1 },
+      grass: { amount: 1.5, height: 1.1, a: '#b5853a', b: '#d0a65c', c: '#6d6728', bare: .05 },
       plants: [
         { kind: 'oak', every: 23, side: -1, near: 5, far: 34, size: [.9, 1.45], tint: ['#5a5a28', '#7c6a34'] }, { kind: 'oak', every: 52, side: 1, near: 8, far: 50, size: [.7, 1.2], tint: ['#565a28', '#75652f'] },
-        { kind: 'bush', every: 5, side: -1, near: 3.4, far: 40, size: [.7, 1.7], tint: ['#454c22', '#6e6530'] }, { kind: 'bush', every: 9, side: 1, near: 4, far: 46, size: [.7, 1.8], tint: ['#4c5024', '#7a6a34'] }],
-      rocks: { amount: 1, size: 1, color: '#a08c74' },
+        { kind: 'bush', every: 5, side: -1, near: 3.4, far: 40, size: [.7, 1.7], tint: ['#454c22', '#6e6530'] }, { kind: 'bush', every: 7, side: 1, near: 5, far: 60, size: [.8, 2.2], tint: ['#4c5024', '#7a6a34'] }],
+      forest: { kind: 'oak', amount: .55, tint: ['#55592c', '#7d713e'], side: 1, near: 34 },
+      rocks: { amount: 1.3, size: 1, color: '#a08c74' },
       road: { tint: '#a0948a', centre: 'double', paint: '#cf8f1f', edge: '#cfc8ba', cracks: 1 },
       vehicles: ['estate', 'pickup', 'van'], paints: DUSTY, guard: {}, poles: true, extras: ['stacks', 'headland'],
     },
   },
   canyon: {
     id: 'canyon', name: 'Dust Canyon', place: 'Arizona', blurb: 'Tight, steep and rocky', level: 3, heading: 0, endHeight: 60, seed: 29,
-    race: [seg(100, 0, .12), seg(100, -50, .11), seg(70, 0, .12), seg(90, 78, .1), seg(60, 0, .12), seg(85, -80, .1), seg(120, 10, .13), seg(75, 70, .1), seg(75, -66, .1), seg(140, 0, .13), seg(105, 88, .09), seg(60, 0, .12), seg(110, -84, .1), seg(110, 30, .12), seg(180, 0, .12)],
-    runout: [seg(240, -20, .08), seg(140, 0, .1)],
+    race: [seg(50, 23, .375), seg(50, -23, .274), seg(100, -50, .259), seg(35, -17, .375), seg(35, 17, .274), seg(90, 78, .235), seg(30, 14, .375), seg(30, -14, .274), seg(85, -80, .235), seg(60, -22, .38), seg(60, 35, .297), seg(75, 70, .235), seg(75, -66, .235), seg(35, 20, .369), seg(70, -39, .38), seg(35, 20, .297), seg(105, 88, .212), seg(30, 14, .375), seg(30, -14, .274), seg(110, -84, .235), seg(110, 39, .282), seg(45, -25, .341), seg(90, 49, .38), seg(45, -25, .274)],
+    runout: [seg(240, -20, .17), seg(70, 21, .207), seg(70, -21, .207)],
     theme: {
       light: { az: -118, el: 15, color: [1, .74, .48], power: 6.2, ambient: .5 },
       sky: { top: [.035, .13, .38], mid: [.16, .37, .66], low: [.72, .70, .66], glow: [1, .72, .42], cloud: .58, heavy: .85 },
@@ -85,8 +86,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   bandarban: {
     id: 'bandarban', name: 'Bandarban', place: 'Bangladesh', blurb: 'Hill road above the clouds', level: 3, heading: 0, endHeight: 150, seed: 41,
-    race: [seg(80, 0, .11), seg(85, 62, .1), seg(45, 0, .12), seg(80, -84, .1), seg(95, 24, .12), seg(70, 72, .09), seg(60, 0, .13), seg(78, -88, .1), seg(110, 12, .12), seg(72, 78, .1), seg(50, 0, .12), seg(84, -70, .1), seg(120, 0, .13), seg(80, -58, .1), seg(88, 82, .1), seg(150, 0, .12)],
-    runout: [seg(240, 14, .08), seg(140, 0, .1)],
+    race: [seg(40, -20, .344), seg(40, 20, .251), seg(85, 62, .235), seg(45, 0, .358), seg(80, -84, .235), seg(95, 31, .282), seg(70, 72, .212), seg(30, 14, .38), seg(30, -14, .297), seg(78, -88, .235), seg(55, -18, .375), seg(55, 34, .274), seg(72, 78, .235), seg(45, 0, .358), seg(84, -70, .235), seg(60, 29, .38), seg(60, -29, .297), seg(80, -58, .235), seg(88, 82, .235), seg(37, -21, .341), seg(76, 42, .38), seg(37, -21, .274)],
+    runout: [seg(120, 30, .166), seg(120, -9, .166), seg(70, 21, .207), seg(70, -21, .207)],
     theme: {
       light: { az: -22, el: 19, color: [1, .80, .56], power: 6, ambient: .62 }, sky: { ...TROPIC, cloud: .58, heavy: .5 },
       haze: { color: [.62, .72, .78], density: .00042, glow: .8, mist: { top: 128, soft: 16, amount: .0085 } }, exposure: 1,
@@ -106,8 +107,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   chattogram: {
     id: 'chattogram', name: 'Chattogram', place: 'Bangladesh', blurb: 'Down through the port city', level: 2, heading: 0, endHeight: 8, seed: 53,
-    race: [seg(110, 0, .1), seg(90, 44, .1), seg(110, 0, .11), seg(80, -66, .09), seg(130, 0, .11), seg(85, 70, .09), seg(75, 0, .11), seg(110, -46, .1), seg(140, 0, .11), seg(80, 58, .1), seg(90, -52, .1), seg(210, 0, .11)],
-    runout: [seg(230, 0, .07), seg(150, 0, .05)],
+    race: [seg(55, -26, .279), seg(55, 26, .229), seg(90, 57, .235), seg(55, 26, .344), seg(55, -26, .251), seg(80, -66, .212), seg(65, -31, .344), seg(65, 31, .251), seg(85, 70, .212), seg(37, 18, .344), seg(38, -18, .251), seg(110, -60, .235), seg(35, 20, .279), seg(70, -39, .351), seg(35, 20, .251), seg(80, 58, .235), seg(90, -52, .235), seg(52, -29, .279), seg(106, 57, .351), seg(52, -29, .251)],
+    runout: [seg(115, 16, .145), seg(115, -16, .145), seg(75, 21, .103), seg(75, -21, .103)],
     theme: {
       light: { az: 11, el: 12, color: [1, .70, .42], power: 5.8, ambient: .66 }, sky: { ...TROPIC, low: [.92, .76, .58], cloud: .5, heavy: .55 },
       haze: { color: [.66, .62, .58], density: .00085, glow: .9 }, exposure: 1.02,
@@ -124,8 +125,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   tokyo: {
     id: 'tokyo', name: 'Neon Hill', place: 'Tokyo, Japan', blurb: 'Night ride in the rain', level: 2, heading: 0, endHeight: 12, seed: 67,
-    race: [seg(100, 0, .11), seg(80, -58, .1), seg(120, 0, .12), seg(76, 72, .09), seg(60, 0, .11), seg(80, 48, .1), seg(110, -30, .11), seg(74, -74, .09), seg(140, 0, .12), seg(90, 60, .1), seg(80, -36, .11), seg(100, 0, .11), seg(76, -50, .1), seg(150, 0, .12)],
-    runout: [seg(230, 0, .07), seg(150, 0, .06)],
+    race: [seg(50, 23, .344), seg(50, -23, .251), seg(80, -58, .235), seg(60, -29, .375), seg(60, 29, .274), seg(76, 72, .212), seg(30, -14, .344), seg(30, 14, .251), seg(80, 48, .235), seg(110, -39, .259), seg(74, -74, .212), seg(35, 20, .341), seg(70, -39, .38), seg(35, 20, .274), seg(90, 60, .235), seg(80, -47, .259), seg(50, 23, .344), seg(50, -23, .251), seg(76, -50, .235), seg(37, -21, .341), seg(76, 42, .38), seg(37, -21, .274)],
+    runout: [seg(115, 16, .145), seg(115, -16, .145), seg(75, 21, .124), seg(75, -21, .124)],
     theme: {
       light: { az: 40, el: 38, color: [.55, .66, 1], power: 1.15, ambient: 1.25, disc: .25 },
       sky: { top: [.012, .016, .045], mid: [.040, .036, .085], low: [.20, .11, .17], glow: [.16, .20, .34], cloud: .55, heavy: .5, night: true },
@@ -142,8 +143,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   rio: {
     id: 'rio', name: 'Morro Alto', place: 'Rio, Brazil', blurb: 'Painted houses to the bay', level: 2, heading: 0, endHeight: 8, seed: 71,
-    race: [seg(85, 0, .12), seg(95, 66, .1), seg(60, 0, .12), seg(90, -88, .1), seg(120, 0, .13), seg(80, 64, .1), seg(100, -20, .12), seg(82, 76, .1), seg(80, 0, .12), seg(95, -80, .1), seg(130, 0, .13), seg(90, -30, .1), seg(80, 42, .11), seg(150, 0, .12)],
-    runout: [seg(230, 0, .08), seg(150, 0, .12)],
+    race: [seg(42, -21, .375), seg(43, 21, .274), seg(95, 66, .235), seg(30, 14, .375), seg(30, -14, .274), seg(90, -88, .235), seg(60, -29, .38), seg(60, 29, .297), seg(80, 64, .235), seg(100, -26, .282), seg(82, 76, .235), seg(40, 20, .375), seg(40, -20, .274), seg(95, -80, .235), seg(65, 31, .38), seg(65, -31, .297), seg(90, -39, .235), seg(80, 42, .259), seg(37, -21, .341), seg(76, 42, .38), seg(37, -21, .274)],
+    runout: [seg(115, 16, .166), seg(115, -16, .166), seg(75, 21, .248), seg(75, -21, .248)],
     theme: {
       light: { az: 34, el: 27, color: [1, .86, .66], power: 6.4, ambient: .66 },
       sky: { top: [.02, .13, .42], mid: [.12, .40, .74], low: [.72, .80, .84], glow: [1, .84, .6], cloud: .48, heavy: .35 },
@@ -161,9 +162,9 @@ export const COURSES: Record<CourseId, Course> = {
     },
   },
   sanfran: {
-    id: 'sanfran', name: 'Fog Street', place: 'San Francisco', blurb: 'Steep blocks, flat crossings', level: 1, heading: 0, endHeight: 6, seed: 83,
-    race: [seg(80, 0, .15), seg(22, 0, .03), seg(85, 0, .19), seg(22, 0, .03), seg(90, 0, .17), seg(70, 62, .05), seg(80, 0, .18), seg(22, 0, .03), seg(70, -62, .06), seg(95, 0, .19), seg(22, 0, .03), seg(90, 0, .17), seg(70, -48, .07), seg(100, 0, .18), seg(70, 48, .06), seg(95, 0, .17), seg(22, 0, .03), seg(180, 0, .12)],
-    runout: [seg(230, 0, .05), seg(150, 0, .03)],
+    id: 'sanfran', name: 'Fog Street', place: 'San Francisco', blurb: 'Crooked street, steep blocks', level: 1, heading: 0, endHeight: 6, seed: 83,
+    race: [seg(45, 0, .279), seg(56, 58, .341), seg(60, -92, .279), seg(58, 84, .279), seg(60, -88, .279), seg(56, 72, .279), seg(80, -44, .38), seg(26, 0, .127), seg(70, 40, .38), seg(80, -66, .279), seg(70, 34, .38), seg(26, 0, .127), seg(80, -39, .38), seg(72, 74, .267), seg(64, -78, .267), seg(66, 70, .267), seg(80, -47, .38), seg(26, 0, .127), seg(76, 44, .38), seg(80, -58, .267), seg(90, 36, .355), seg(70, -18, .279)],
+    runout: [seg(115, 16, .115), seg(265, -16, .069)],
     theme: {
       light: { az: -48, el: 24, color: [1, .84, .64], power: 5.6, ambient: .72 },
       sky: { top: [.05, .17, .42], mid: [.24, .46, .70], low: [.84, .82, .78], glow: [1, .8, .56], cloud: .46, heavy: .35 },
@@ -181,8 +182,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   alps: {
     id: 'alps', name: 'Edelpass', place: 'Switzerland', blurb: 'Hairpins under the snow', level: 3, heading: 0, endHeight: 90, seed: 97,
-    race: [seg(120, 0, .12), seg(80, 96, .09), seg(110, 0, .13), seg(82, -104, .09), seg(130, 0, .13), seg(80, -70, .1), seg(90, 0, .12), seg(84, 100, .09), seg(120, 0, .13), seg(76, 40, .11), seg(84, -98, .09), seg(140, 0, .13), seg(80, 50, .1), seg(150, 0, .12)],
-    runout: [seg(240, -12, .08), seg(140, 0, .1)],
+    race: [seg(60, -29, .375), seg(60, 29, .274), seg(80, 96, .212), seg(55, 26, .38), seg(55, -26, .297), seg(82, -104, .212), seg(65, 31, .38), seg(65, -31, .297), seg(80, -70, .235), seg(45, -22, .375), seg(45, 22, .274), seg(84, 100, .212), seg(60, -29, .38), seg(60, 29, .297), seg(76, 40, .259), seg(84, -98, .212), seg(35, 20, .369), seg(70, -39, .38), seg(35, 20, .297), seg(80, 50, .235), seg(37, -21, .341), seg(76, 42, .38), seg(37, -21, .274)],
+    runout: [seg(120, 10, .166), seg(120, -29, .166), seg(70, 21, .207), seg(70, -21, .207)],
     theme: {
       light: { az: -62, el: 33, color: [1, .92, .80], power: 6.4, ambient: .62 },
       sky: { top: [.012, .085, .34], mid: [.07, .29, .68], low: [.58, .72, .84], glow: [1, .92, .78], cloud: .44, heavy: .3 },
@@ -201,8 +202,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   santorini: {
     id: 'santorini', name: 'White Cliffs', place: 'Santorini, Greece', blurb: 'Blue domes over the caldera', level: 2, heading: 0, endHeight: 14, seed: 101,
-    race: [seg(95, 0, .11), seg(90, -54, .1), seg(80, 0, .12), seg(80, 80, .1), seg(110, 0, .12), seg(76, -74, .1), seg(70, 0, .11), seg(110, 40, .11), seg(90, -60, .1), seg(140, 0, .12), seg(80, 70, .1), seg(100, -28, .11), seg(170, 0, .12)],
-    runout: [seg(230, 0, .08), seg(150, 0, .12)],
+    race: [seg(47, 22, .344), seg(48, -22, .251), seg(90, -54, .235), seg(40, -20, .375), seg(40, 20, .274), seg(80, 80, .235), seg(55, 26, .375), seg(55, -26, .274), seg(76, -74, .235), seg(35, -17, .344), seg(35, 17, .251), seg(110, 52, .259), seg(90, -60, .235), seg(35, 20, .341), seg(70, -39, .38), seg(35, 20, .274), seg(80, 70, .235), seg(100, -36, .259), seg(42, -23, .341), seg(86, 47, .38), seg(42, -23, .274)],
+    runout: [seg(115, 16, .166), seg(115, -16, .166), seg(75, 21, .248), seg(75, -21, .248)],
     theme: {
       light: { az: -34, el: 17, color: [1, .80, .58], power: 6.2, ambient: .7 },
       sky: { top: [.03, .14, .42], mid: [.17, .41, .72], low: [.88, .76, .66], glow: [1, .74, .5], cloud: .36, heavy: .25 },
@@ -220,8 +221,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   iceland: {
     id: 'iceland', name: 'Aurora Pass', place: 'Iceland', blurb: 'Snow, black rock, green sky', level: 2, heading: 0, endHeight: 40, seed: 113,
-    race: [seg(120, 0, .11), seg(110, 56, .1), seg(100, 0, .12), seg(100, -70, .1), seg(140, 0, .12), seg(86, 64, .1), seg(90, 0, .11), seg(120, -44, .11), seg(80, -40, .1), seg(150, 0, .13), seg(90, 72, .1), seg(170, 0, .12)],
-    runout: [seg(240, 0, .08), seg(140, 0, .1)],
+    race: [seg(60, -29, .344), seg(60, 29, .251), seg(110, 56, .235), seg(50, 23, .375), seg(50, -23, .274), seg(100, -70, .235), seg(35, 20, .341), seg(70, -39, .38), seg(35, 20, .274), seg(86, 64, .235), seg(45, 22, .344), seg(45, -22, .251), seg(120, -57, .259), seg(80, -40, .235), seg(37, 21, .369), seg(76, -42, .38), seg(37, 21, .297), seg(90, 72, .235), seg(42, -23, .341), seg(86, 47, .38), seg(42, -23, .274)],
+    runout: [seg(120, 16, .166), seg(120, -16, .166), seg(70, 21, .207), seg(70, -21, .207)],
     theme: {
       light: { az: -30, el: 30, color: [.62, .80, 1], power: 2.5, ambient: 1.05, disc: .5 },
       sky: { top: [.006, .016, .050], mid: [.014, .045, .095], low: [.055, .125, .165], glow: [.10, .16, .24], cloud: .30, heavy: .2, night: true, aurora: true },
@@ -239,8 +240,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   morocco: {
     id: 'morocco', name: 'Atlas Road', place: 'Morocco', blurb: 'Red rock and mud towers', level: 2, heading: 0, endHeight: 70, seed: 127,
-    race: [seg(110, 0, .11), seg(96, 72, .1), seg(80, 0, .12), seg(90, -84, .1), seg(130, 14, .12), seg(80, -62, .1), seg(120, 0, .12), seg(90, 88, .1), seg(70, 0, .12), seg(92, -76, .1), seg(150, 0, .13), seg(88, 54, .1), seg(170, 0, .12)],
-    runout: [seg(240, 10, .08), seg(140, 0, .1)],
+    race: [seg(55, -26, .344), seg(55, 26, .251), seg(96, 72, .235), seg(40, 20, .375), seg(40, -20, .274), seg(90, -84, .235), seg(65, 40, .375), seg(65, -22, .274), seg(80, -62, .235), seg(60, -29, .375), seg(60, 29, .274), seg(90, 88, .235), seg(35, 17, .375), seg(35, -17, .274), seg(92, -76, .235), seg(37, 21, .369), seg(76, -42, .38), seg(37, 21, .297), seg(88, 54, .235), seg(42, -23, .341), seg(86, 47, .38), seg(42, -23, .274)],
+    runout: [seg(120, 27, .166), seg(120, -11, .166), seg(70, 21, .207), seg(70, -21, .207)],
     theme: {
       light: { az: -46, el: 26, color: [1, .76, .52], power: 6.6, ambient: .58 },
       sky: { top: [.025, .14, .42], mid: [.15, .40, .72], low: [.86, .74, .62], glow: [1, .74, .46], cloud: .34, heavy: .25 },
@@ -258,8 +259,8 @@ export const COURSES: Record<CourseId, Course> = {
   },
   cabot: {
     id: 'cabot', name: 'Maple Shore', place: 'Nova Scotia, Canada', blurb: 'Autumn forest by the ocean', level: 1, heading: 0, endHeight: 10, seed: 139,
-    race: [seg(110, 0, .11), seg(130, -46, .11), seg(90, 0, .12), seg(110, 62, .1), seg(120, 0, .12), seg(100, -58, .1), seg(90, 16, .12), seg(90, 60, .1), seg(150, 0, .12), seg(110, -50, .1), seg(110, 34, .11), seg(190, 0, .12)],
-    runout: [seg(230, 0, .08), seg(150, 0, .14)],
+    race: [seg(55, 26, .344), seg(55, -26, .251), seg(130, -60, .259), seg(45, -22, .375), seg(45, 22, .274), seg(110, 62, .235), seg(60, 29, .375), seg(60, -29, .274), seg(100, -58, .235), seg(45, -12, .375), seg(45, 25, .274), seg(90, 60, .235), seg(37, -21, .341), seg(76, 42, .38), seg(37, -21, .274), seg(110, -65, .235), seg(110, 44, .259), seg(47, -26, .341), seg(96, 52, .38), seg(47, -26, .274)],
+    runout: [seg(115, 16, .166), seg(115, -16, .166), seg(75, 21, .29), seg(75, -21, .29)],
     theme: {
       light: { az: -40, el: 21, color: [1, .82, .60], power: 6, ambient: .6 },
       sky: { top: [.035, .13, .36], mid: [.16, .36, .64], low: [.76, .76, .74], glow: [1, .78, .52], cloud: .56, heavy: .55 },

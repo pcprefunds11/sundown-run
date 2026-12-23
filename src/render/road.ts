@@ -21,12 +21,12 @@ function asphalt(T: Theme, noise: THREE.Texture) {
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         vec2 m=vR; float dist=length(vW-cameraPosition); gNear=exp(-dist*.03);
         vec3 t1=texture2D(asp,m/2.1).rgb, t2=texture2D(asp,m.yx/6.7+.31).rgb;
-        t2=mix(t2,texture2D(asp,m,9.).rgb,.55);
+        t2=mix(t2,texture2D(asp,m,9.).rgb,.8);
         vec3 grain=mix(t2*1.05,t1*.7+t2*.35,smoothstep(70.,8.,dist));
         float w1=texture2D(nz,vec2(m.x*.05,m.y*.016)).g, w2=texture2D(nz,vec2(m.x*.02,m.y*.0045)).b, w3=texture2D(nz,m*.11).r;
         float wheel=exp(-pow((abs(abs(m.x)-2.1)-.78)*2.6,2.));
-        vec3 col=diffuseColor.rgb*grain*5.4*(.80+w1*.24+w2*.24)*(1.-wheel*.17);
-        col*=mix(1.,.82+.32*w3,.4);
+        vec3 col=diffuseColor.rgb*grain*5.4*(.84+w1*.09+w2*.20)*(1.-wheel*.20);
+        col*=mix(1.,.90+.18*w3,.4);
         // Repair patches: darker rectangles with a sealed rim.
         vec2 cell=vec2(floor((m.x+4.8)/2.4),floor(m.y/11.)); float hp=h1(cell+3.1);
         if(hp>.90){ vec2 q=vec2(fract((m.x+4.8)/2.4)*2.4,fract(m.y/11.)*11.); vec2 lo=vec2(.2,1.+h1(cell)*3.), hi=vec2(2.1+.2*h1(cell+5.),5.+h1(cell+9.)*5.);

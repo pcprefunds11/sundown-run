@@ -50,7 +50,7 @@ export class Stage {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.fog = this.fog; this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(q.shadow, q.shadow); const c = this.sun.shadow.camera; c.left = -34; c.right = 34; c.top = 34; c.bottom = -34; c.near = 1; c.far = 260;
-    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 2.5;
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 1.4; this.sun.shadow.intensity = 1;
     this.scene.add(this.sun, this.sun.target, this.smoke.mesh);
     this.post = new Post(this.renderer, { samples: q.samples, blurSteps: q.blur, rays: q.rays });
     this.resize(); addEventListener('resize', () => this.resize());
@@ -131,15 +131,15 @@ export class Stage {
     const want = lerp(f.heading, ahead, 0.62) + t.psi * 0.55;
     if (!c.ready) { c.h = want; c.d = t.d; c.roll = 0; c.ready = true; this.post.cut(); }
     c.h = damp(c.h, want, 5, dt); c.d = damp(c.d, t.d, 7, dt); c.roll = damp(c.roll, -t.lat * 0.0042, 3.5, dt);
-    c.fov = damp(c.fov, (portrait ? 74 : 56) + speed * 17 + (t.boost ?? 0) * 9, t.boost ? 5 : 2.5, dt); this.post.rush = damp(this.post.rush, t.boost ?? 0, 6, dt); c.back = damp(c.back, (portrait ? 3.6 : 2.75) - speed * 0.3 + t.slide * 0.4 + (t.boost ?? 0) * 0.05, 3, dt);
+    c.fov = damp(c.fov, (portrait ? 72 : 54) + speed * 11 + (t.boost ?? 0) * 9, t.boost ? 5 : 2.5, dt); this.post.rush = damp(this.post.rush, t.boost ?? 0, 6, dt); c.back = damp(c.back, (portrait ? 3.6 : 2.75) - speed * 0.3 + t.slide * 0.4 + (t.boost ?? 0) * 0.05, 3, dt);
     this.shake = damp(this.shake, 0, 5, dt);
-    const at = tr.point(t.s, c.d, new THREE.Vector3()), dir = new THREE.Vector3(Math.sin(c.h), 0, -Math.cos(c.h)), right = new THREE.Vector3(Math.cos(c.h), 0, Math.sin(c.h));
+    tr.point(t.s, t.d, this.post.me); const at = tr.point(t.s, c.d, new THREE.Vector3()), dir = new THREE.Vector3(Math.sin(c.h), 0, -Math.cos(c.h)), right = new THREE.Vector3(Math.cos(c.h), 0, Math.sin(c.h));
     const cam = this.camera, buzz = (speed * speed * 0.006 + this.shake * 0.1 + (t.boost ?? 0) * 0.012), n = time.value;
     // The rider sits a little to the outside of the frame so the road ahead stays visible.
     c.aside = damp(c.aside, portrait ? 0 : aside, 1.6, dt); const off = -1.12 * (portrait ? 0.3 : 1), slip = c.aside;
     cam.position.copy(at).addScaledVector(dir, -c.back).addScaledVector(right, -off * 0.62 - slip);
-    cam.position.y += 1.34 + f.grade * c.back + Math.sin(n * 53) * buzz * 0.5; cam.position.x += Math.sin(n * 47) * buzz * 0.4;
-    const look = at.addScaledVector(dir, 12).addScaledVector(right, -off * 1.3 - slip); look.y += 1.02 - f.grade * 9.5 + Math.sin(n * 61) * buzz;
+    cam.position.y += 1.52 + f.grade * c.back + Math.sin(n * 53) * buzz * 0.5; cam.position.x += Math.sin(n * 47) * buzz * 0.4;
+    const look = at.addScaledVector(dir, 12).addScaledVector(right, -off * 1.3 - slip); look.y += 0.98 - f.grade * 9.9 + Math.sin(n * 61) * buzz;
     cam.up.set(0, 1, 0); cam.lookAt(look); cam.rotateZ(c.roll); this.lens(c.fov);
   }
 

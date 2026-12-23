@@ -30,7 +30,7 @@ export class Track {
     this.length = total(c.race); this.lane = c.theme.leftHand ? -LANE : LANE;
     this.end = this.length + total(c.runout);
     const n = (this.n = LEAD_IN + this.end + 1);
-    let curve = new Float64Array(n), grade = new Float64Array(n).fill(c.race[0].grade * 0.6);
+    let curve = new Float64Array(n), grade = new Float64Array(n).fill(c.race[0].grade * 0.85);
     let i = LEAD_IN;
     for (const g of [...c.race, ...c.runout]) {
       const k = (g.turn * Math.PI) / 180 / g.len;

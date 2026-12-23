@@ -18,13 +18,13 @@ export function makeOcean(sky: THREE.Texture, noise: THREE.Texture, fog: THREE.F
         n+=slope(vec2(p.x*.0062,p.y*.0135)+t*vec2(-.0022,.0052),.006)*1.15*exp(-L*.00042);
         n+=slope(vec2(p.x*.027,p.y*.048)+t*vec2(.009,-.011),.006)*.85*exp(-L*.0021);
         vec3 N=normalize(vec3(-n.x*1.25,1.,-n.y*1.25));
-        float fr=.02+.98*pow(1.-max(dot(-V,N),0.),5.); fr=min(fr,.62);
+        float fr=.02+.98*pow(1.-max(dot(-V,N),0.),5.); fr=min(fr,.50);
         vec3 R=reflect(V,N); R.y=abs(R.y)+.05; R=normalize(R);
         vec2 uv=vec2(atan(R.z,R.x)*.15915494+.5, asin(R.y)*.31830989+.5);
         vec3 refl=textureLod(sky,uv,4.).rgb;
         float drift=texture2D(noise,p*.00055).b, streak=texture2D(noise,vec2(p.x*.0007,p.y*.0042)).g;
-        vec3 deep=mix(vec3(.006,.040,.085),vec3(.014,.085,.130),drift*.6+streak*.4)*light;
-        vec3 c=mix(deep,refl*vec3(.66,.84,1.02),fr);
+        vec3 deep=mix(vec3(.004,.050,.125),vec3(.010,.105,.185),drift*.6+streak*.4)*light;
+        vec3 c=mix(deep,refl*vec3(.52,.80,1.10),fr);
         float s=max(dot(R,SUN),0.);
         c+=GLOW*(pow(s,420.)*8.+pow(s,60.)*.8+pow(s,14.)*.12);
         float foam=smoothstep(.72,.82,texture2D(noise,p*.013+t*.002).r*texture2D(noise,p*.0031).g*1.75)*exp(-L*.0016);

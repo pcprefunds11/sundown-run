@@ -2,6 +2,7 @@
 import { Stage, type Quality } from './render/stage';
 import { Traffic } from './game/traffic';
 import { loadAssets } from './render/assets';
+import { time } from './render/shared';
 import type { CourseId } from './core/courses';
 import type { RiderMotion } from './render/riderModel';
 
@@ -16,7 +17,7 @@ function look(query: string) {
   const pose = q.get('pose') ?? 'tuck', s0 = num('s', 300), d = num('d', -1.5), v = num('v', pose === 'stand' ? 0 : 27), lat = num('lat', 0), who = q.get('look') ?? '0';
   const m: RiderMotion = { v, lat, steer: 0, tuck: pose === 'tuck' ? 1 : 0, slide: pose.startsWith('slide') ? 1 : 0, slideDir: pose === 'slideR' ? 1 : -1, push: pose === 'push' ? 1 : 0, crash: pose === 'fall' ? 1 : 0, boost: pose === 'boost' ? 1 : 0, cheer: pose === 'cheer', idle: pose === 'stand' };
   const dt = 1 / 60, n = 40;
-  stage.clearRiders(new Set([who]));
+  stage.clearRiders(new Set([who])); if (q.has('now')) time.value = num('now', 0);
   for (let i = n; i >= 0; i--) {
     const s = s0 - i * v * dt; stage.placeRider(who, Number(who), { s, d, psi: 0 }, m, dt);
     if (q.has('orbit')) stage.showcase(s, d, num('orbit', 0), num('dist', 2.4), num('h', 1.1), num('shift', 0)); else stage.chase({ s, d, v, psi: 0, lat, slide: m.slide, boost: m.boost }, dt);

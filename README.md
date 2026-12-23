@@ -14,6 +14,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 
 - **Solo:** four rivals. Beat one to unlock the next.
 - **Online:** *Quick race* finds a public room and starts by itself with two riders. *Make a room* gives a code and link for friends.
+- **Roads:** every map is a real downhill: about 28% steep on average, always winding, never flat.
 - **Nitro:** a full tank burns for about 3 seconds and refills by itself in about 20 seconds of riding. Slides and close passes fill it sooner.
 - **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.
 - **Medals:** gold, silver and bronze times on every map.
@@ -27,7 +28,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 | Chattogram | Bangladesh | city streets down to the port |
 | Neon Hill | Tokyo | rainy night |
 | Morro Alto | Rio | painted hillside houses |
-| Fog Street | San Francisco | steep city street, the red bridge ahead |
+| Fog Street | San Francisco | crooked street between steep blocks, the red bridge ahead |
 | Edelpass | Switzerland | green pass below the snow |
 | White Cliffs | Santorini | white villages over the sea |
 | Aurora Pass | Iceland | snow under the northern lights |

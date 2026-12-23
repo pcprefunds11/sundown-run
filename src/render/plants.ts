@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TreeKind } from '../core/courses';
 import { clamp01, lerp, noise2, noise3, rng, smoothstep } from '../core/math';
-import { ROAD_HALF } from '../core/track';
+import { ROAD_HALF, type Track } from '../core/track';
 import { image, texture } from './assets';
 import type { Land } from './land';
 import { patch, time } from './shared';
@@ -80,9 +80,9 @@ export function buildGrass(land: Land, count: number) {
     const s = -60 + r() * span, side = r() < 0.5 ? -1 : 1, d = side * (ROAD_HALF + (town ? 4.4 : 0.7) + Math.pow(r(), 1.8) * (town ? 12 : 32));
     track.point(s, d, p);
     const patchy = noise2(p.x * 0.16, p.z * 0.16);
-    if (patchy < G.bare + (Math.abs(d) < 6 ? 0.14 : 0)) continue;
+    if (patchy < G.bare + (Math.abs(d) < 5.7 ? 0.08 : 0)) continue;
     const y = land.heightAt(s, d); if (y < 2) continue;
-    const near = smoothstep(ROAD_HALF + 0.5, ROAD_HALF + 3.2, Math.abs(d)), size = (0.40 + r() * 0.55) * (0.46 + 0.7 * near) * (0.62 + patchy * 0.8) * G.height;
+    const near = smoothstep(ROAD_HALF + 0.5, ROAD_HALF + 3.2, Math.abs(d)), size = (0.40 + r() * 0.55) * (0.6 + 0.56 * near) * (0.62 + patchy * 0.8) * G.height;
     const green = smoothstep(0.5, 0.78, noise2(p.x * 0.03 + 9, p.z * 0.03));
     c.copy(A).lerp(B, r() * 0.8).lerp(D, Math.max(green * 0.85 * r(), r() < 0.12 ? 0.7 : 0)).multiplyScalar(0.62 + r() * 0.45); mute(c, 0.3);
     sc.add(s, i % 3, place(p.x, y - 0.05, p.z, r() * 6.283, size * 1.45, size), c.clone());
@@ -320,13 +320,13 @@ export function buildRocks(land: Land, density: number) {
     for (let s = -60; s < track.end; s += 1.9 / density) add(s, (r() < 0.5 ? -1 : 1) * (ROAD_HALF + 1 + r() * 2.7), 0.05 + r() * 0.13);
     sc.build(geos, rockMaterial(R.color), true, group, undefined, (k) => [70, 210, 900][k >> 2]);
   }
-  if (T.extras?.includes('stacks')) group.add(seaStacks(track.x[track.n - 1], track.z[track.n - 1]));
+  if (T.extras?.includes('stacks')) group.add(seaStacks(track));
   return group;
 }
 
 /** Arches and stacks standing in the sea ahead of the finish. */
-function seaStacks(ex: number, ez: number) {
-  const parts: THREE.BufferGeometry[] = [];
+function seaStacks(track: Track) {
+  const parts: THREE.BufferGeometry[] = [], X = track.x[track.n - 1], Z = track.z[track.n - 1], ex = 0, ez = 0;
   const blob = (x: number, y: number, z: number, sx: number, sy: number, sz: number, seed: number) =>
     parts.push(boulder(seed, 9, 10).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, seed, 0)), new THREE.Vector3(sx, sy, sz))));
   const arch = (x: number, z: number, k: number, seed: number) => {
@@ -341,5 +341,9 @@ function seaStacks(ex: number, ez: number) {
   arch(ex - 70, ez - 430, 1, 3); stack(ex + 15, ez - 520, 13, 50, 40); stack(ex - 300, ez - 640, 22, 27, 44); stack(ex - 348, ez - 600, 9, 38, 47);
   arch(ex - 640, ez - 700, 0.95, 60); stack(ex - 570, ez - 660, 8, 15, 50); stack(ex - 130, ez - 330, 7, 9, 52); stack(ex - 460, ez - 380, 12, 15, 54);
   arch(ex - 980, ez + 260, 1.1, 80); stack(ex - 900, ez + 420, 16, 34, 57);
-  return new THREE.Mesh(mergeGeometries(parts)!, rockMaterial('#5e5044'));
+  const near = mergeGeometries(parts)!, rock = rockMaterial('#5e5044'), group = new THREE.Group();
+  // One family off the finish, and another below the upper road, big enough to read from high on the hill.
+  const put = (x: number, z: number, size: number, turn: number) => { const m = new THREE.Mesh(near, rock); m.position.set(x, 0, z); m.rotation.y = turn; m.scale.setScalar(size); group.add(m); };
+  const up = track.point(track.length * 0.45, -900, { x: 0, y: 0, z: 0 }); put(X, Z - 120, 1.7, 0); put(up.x, up.z - 250, 2.3, 0.5);
+  return group;
 }

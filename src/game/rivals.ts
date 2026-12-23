@@ -23,9 +23,9 @@ export function driveRival(r: Rider, skill: number, track: Track, traffic: Traff
   // Stay out of the way of cars.
   for (const c of traffic.cars) {
     const gap = traffic.at(c, t) - r.s, closing = r.v - c.speed;
-    if (gap < -4 || closing <= 0 || gap > Math.max(20, closing * 1.5)) continue;
+    if (gap < -4 || closing <= 0 || gap > Math.max(24, closing * 2.1)) continue;
     const side = c.d > 0 ? -1 : 1;
-    const clear = c.d + side * 1.95;
+    const clear = c.d + side * 2.05;
     if (side < 0 ? want > clear : want < clear) want = clear;
   }
   want = clamp(want, -ROAD_HALF + 0.8, ROAD_HALF - 0.8);

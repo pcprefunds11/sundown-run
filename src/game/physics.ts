@@ -3,7 +3,7 @@ import { clamp, clamp01, damp, lerp } from '../core/math';
 
 /** All handling numbers live here so the feel can be tuned in one place. */
 export const TUNE = {
-  gravity: 32, roll: 0.25,
+  gravity: 12.8, roll: 0.25,
   dragTuck: 0.00235, dragStand: 0.0046,
   gripTuck: 7, gripCarve: 11.5, gripSlide: 16.5,
   slideBrake: 7.5, carveScrub: 0.045,

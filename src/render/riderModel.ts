@@ -29,7 +29,7 @@ function shirtTexture(base: string, accent: string) {
 let jeansMap: THREE.Texture | null = null;
 /** The jeans picture is the lower left part of the clothing sheet. */
 function jeansTexture() {
-  if (!jeansMap) { const im = image('jeans'), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); g.globalAlpha = 0.5; g.fillStyle = '#85827e'; g.fillRect(0, 0, c.width, c.height); jeansMap = new THREE.Texture(c); jeansMap.colorSpace = THREE.SRGBColorSpace; jeansMap.anisotropy = 8; jeansMap.repeat.set(1024 / 800, 1024 / 594); jeansMap.needsUpdate = true; }
+  if (!jeansMap) { const im = image('jeans'), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); g.globalAlpha = 0.52; g.fillStyle = '#75777c'; g.fillRect(0, 0, c.width, c.height); jeansMap = new THREE.Texture(c); jeansMap.colorSpace = THREE.SRGBColorSpace; jeansMap.anisotropy = 8; jeansMap.repeat.set(1024 / 800, 1024 / 594); jeansMap.needsUpdate = true; }
   return jeansMap;
 }
 
@@ -96,7 +96,7 @@ export class RiderModel {
   private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
-  private flap = { value: 0 }; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
+  private wind = { value: new THREE.Vector3() }; private sway = { value: new THREE.Vector3() }; private swing = new THREE.Vector3(); private was = new THREE.Vector3(); private seen = false; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
   private len = { uarm: 0, farm: 0, thigh: 0, shin: 0 }; private sole = 0;
 
   constructor(look: RiderLook, fine = true) {
@@ -108,20 +108,21 @@ export class RiderModel {
     this.sole = this.bind[B.footL].y - parts.shoes.boundingBox!.min.y;
     this.root.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(this.bones);
-    const cloth = (m: THREE.MeshStandardMaterial, k: number) => patch(m, 'cloth' + k, (s) => {
-      s.uniforms.time = time; s.uniforms.flap = this.flap;
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float time, flap;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-          { float w = sin(position.y*34. - time*31.)*sin(position.x*23.+time*17.) + .6*sin(position.y*61.+time*43.+position.x*30.);
-            transformed += normal * w * flap * ${k.toFixed(4)} * smoothstep(1.42, 1.0, position.y); }`);
+    const cloth = (m: THREE.MeshStandardMaterial, kind: 'SHIRT' | 'JEANS') => patch(m, 'cloth' + kind, (s) => {
+      s.uniforms.time = time; s.uniforms.wind = this.wind; s.uniforms.sway = this.sway;
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n#define ${kind}\n${CLOTH}`)
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nfloat clothF = billow(position); objectNormal = billowNormal(position, objectNormal, clothF); vFold = clothF;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = drape(position, normal, clothF);');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFold, vCrease;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= 1. - .34*vCrease;');
     });
     const add = (g: THREE.BufferGeometry, m: THREE.Material) => {
       const mesh = new THREE.SkinnedMesh(g, sharp(m)); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
       this.lean.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skeleton); return mesh;
     };
     const folds = texture('cloth-n');
-    add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.93, side: THREE.DoubleSide }), 0.006));
-    add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 0.0025));
+    add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.93, side: THREE.DoubleSide }), 'SHIRT'));
+    add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 'JEANS'));
     add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
     add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
     add(parts.shoes, new THREE.MeshStandardMaterial({ map: texture('shoes'), color: '#8f8a86', roughness: 0.8 }));
@@ -180,7 +181,6 @@ export class RiderModel {
     }
     P.fill(0); for (const [p, w] of W) for (let i = 0; i < P.length; i++) P[i] += p[i] * w;
     const rate = m.crash > 0 ? 16 : 9; for (let i = 0; i < P.length; i++) this.pose[i] = damp(this.pose[i], P[i], rate, dt);
-    this.flap.value = clamp01(m.v / 30);
 
     // Whole-body lean into the turn, board turned sideways while sliding.
     const lean = m.crash > 0 ? 0 : Math.atan(m.lat / 9.81) * lerp(0.62, 0.22, slide);
@@ -192,7 +192,19 @@ export class RiderModel {
     this.spin += (m.v * dt) / 0.037; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
     if (m.crash > 0) { this.board.position.set(0.7, 0.02, -0.5); this.board.rotation.z = 2.6; } else this.board.position.set(0, 0, 0);
     this.stride += dt * 6.2; this.fire = damp(this.fire, m.crash > 0 ? 0 : m.boost ?? 0, 12, dt);
-    this.solve(m, slide);
+    this.solve(m, slide); this.blow(m, dt);
+  }
+
+  /** Air rushing past, and cloth swinging late behind the body, both seen from the chest. */
+  private blow(m: RiderMotion, dt: number) {
+    const chest = this.bones[B.chest], back = chest.quaternion.clone().invert(), k = Math.min(1, 0.1 + m.v / 24);
+    const air = tmp.a.set(-Math.sin(this.roll) * 0.25, 0.12, 1).normalize().multiplyScalar(k).applyQuaternion(back);
+    this.wind.value.lerp(air, 1 - Math.exp(-9 * dt));
+    const at = tmp.b.copy(chest.position).applyAxisAngle(AXIS, -this.roll); if (!this.seen) { this.was.copy(at); this.seen = true; }
+    // A damped spring pulled along by the chest: the hem trails, overshoots and settles.
+    const h = Math.min(dt, 0.033), pull = tmp.c.copy(at).sub(this.was).multiplyScalar(-0.55).applyQuaternion(back); this.was.copy(at);
+    this.sway.value.add(pull).addScaledVector(this.swing, h).clampLength(0, 0.05);
+    this.swing.addScaledVector(this.sway.value, -150 * h).multiplyScalar(Math.exp(-7 * h));
   }
 
   private solve(m: RiderMotion, slide: number) {
@@ -273,7 +285,46 @@ const flameMaterial = () => new THREE.ShaderMaterial({
 });
 const glowMaterial = () => new THREE.ShaderMaterial({ ...additive, uniforms: { k: { value: 0 } }, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'uniform float k; varying vec2 vU; void main(){ float a=max(0.,exp(-dot(vU,vU)*3.2)-.041); gl_FragColor=vec4(vec3(1.,.42,.14)*a*k*.26,1.); }' });
 
-const FWD = new THREE.Vector3(0, 0, -1);
+const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1);
+
+/**
+ * Loose cloth in the wind. `billow` is how far the cloth stands off the body, in metres:
+ * the sheltered side fills with air, waves run downwind and the hem and sleeves flap.
+ * Normals are taken from the same function, so light and shade follow every fold.
+ */
+const CLOTH = /* glsl */ `
+  uniform float time; uniform vec3 wind, sway; varying float vFold, vCrease;
+  vec3 outwards(vec3 p){ return normalize(vec3(p.x, 0., p.z*1.5+.02)); }
+  float billow(vec3 p){
+    float S=length(wind); vec3 w=wind/max(S,1e-3); float gust=.78+.22*sin(time*2.7+sin(time*1.3)*2.);
+    #ifdef SHIRT
+      float arm=smoothstep(.195,.25,abs(p.x))*smoothstep(1.08,1.16,p.y), down=smoothstep(1.41,1.02,p.y), hem=smoothstep(1.07,.90,p.y);
+      float lee=smoothstep(-.55,.45,dot(outwards(p),w)), a=dot(p,w)-p.y*.55, b=p.x+p.z*.6;
+      float big=sin(a*33.-time*21.+b*8.+1.3*sin(b*11.+time*4.3)), mid=sin(a*58.-time*33.+b*24.+1.6*sin(b*17.-time*6.1)), tiny=sin(a*104.-time*47.-b*46.+big);
+      float body=down*(.004+lee*.024+(.3+.7*lee)*(.0115*big+.0072*mid+.0024*tiny))+hem*(.35+.65*lee)*(.022+.019*sin(b*15.-time*27.+a*20.)+.008*mid);
+      float sleeve=smoothstep(.22,.32,abs(p.x))*(.010+.011*sin(p.y*46.+time*31.+p.z*24.)+.005*mid);
+      return S*gust*mix(body,sleeve,arm);
+    #else
+      float low=smoothstep(.62,.12,p.y), up=smoothstep(.95,.7,p.y)*.25, b=p.x*1.7+p.z;
+      return S*gust*(low+up)*(.0055+.0045*sin(p.y*36.+time*25.+b*13.+sin(b*19.))+.0025*sin(p.y*71.+time*39.-b*31.));
+    #endif
+  }
+  vec3 billowNormal(vec3 p, vec3 n, float f){
+    const float e=.004; vec3 g=vec3(billow(p+vec3(e,0.,0.)),billow(p+vec3(0.,e,0.)),billow(p+vec3(0.,0.,e)))-f; g/=e;
+    vec3 q=p; float around=billow(p+cross(n,vec3(0.,1.,0.))*.014)+billow(p-cross(n,vec3(0.,1.,0.))*.014)+billow(p+vec3(0.,.014,0.))+billow(p-vec3(0.,.014,0.));
+    vCrease=clamp((around*.25-f)*420.,0.,1.);
+    return normalize(n-(g-n*dot(n,g))*1.15);
+  }
+  vec3 drape(vec3 p, vec3 n, float f){
+    #ifdef SHIRT
+      float arm=smoothstep(.195,.25,abs(p.x))*smoothstep(1.08,1.16,p.y), low=smoothstep(1.14,.90,p.y)*(1.-arm);
+      vec3 o=outwards(p); p+=mix(normalize(mix(n,o,.6)),n,arm)*f; p.y-=low*(.045*smoothstep(-.07,.02,p.z)-.01); p+=o*low*.017+n*arm*.007*smoothstep(.2,.3,abs(p.x));
+      p+=sway*smoothstep(1.38,.92,p.y)*(1.-arm*.6);
+    #else
+      p+=n*f;
+    #endif
+    return p;
+  }`;
 
 function gripShape() {
   const s = new THREE.Shape(), L = 0.5, W = 0.118;
@@ -283,7 +334,7 @@ function gripShape() {
 }
 
 export const LOOKS: RiderLook[] = [
-  { body: 'm', skin: 'asian', shirt: '#e4e0d7', accent: '#ffc04a', stripe: '#e9e6df', jeans: '#b0a596', wheels: '#e23a1c' },
+  { body: 'm', skin: 'asian', shirt: '#d6d2ca', accent: '#ffc04a', stripe: '#e9e6df', jeans: '#b9bac0', wheels: '#e23a1c' },
   { body: 'm', skin: 'asian', shirt: '#b5452c', accent: '#f4d9a0', stripe: '#f4d9a0', jeans: '#6b6a70', wheels: '#e8c23a' },
   { body: 'f', skin: 'asian', shirt: '#2f6f73', accent: '#f2efe6', stripe: '#8fd0c8', jeans: '#a8a4a4', wheels: '#e8e2d4' },
   { body: 'f', skin: 'african', shirt: '#d9a13b', accent: '#7a2a1c', stripe: '#d9a13b', jeans: '#7d87a0', wheels: '#2f8f8a' },

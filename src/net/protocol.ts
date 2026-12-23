@@ -1,7 +1,7 @@
 import { COURSE_LIST, isCourse, type CourseId } from '../core/courses';
 import type { Rider } from '../game/physics';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const MAX_RIDERS = 8;
 export const SEND_HZ = 15;
 
