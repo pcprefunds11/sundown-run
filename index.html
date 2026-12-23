@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1b2433">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="description" content="Downhill longboard racing in your browser. Tuck, slide and race friends down a sunset coast road.">
+  <meta name="description" content="Downhill longboard racing in your browser. Tuck, slide, fire the nitro and race friends down twelve roads around the world.">
   <title>Sundown Run</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b2433'/><circle cx='16' cy='17' r='9' fill='%23ff7a2e'/><path d='M17 15c-3 3 4 4 0 7-2 2-3 3-3 4h6c0-3 4-5 2-8-1-1-4-2-5-3z' fill='%231b2433'/></svg>">
 </head>
 <body>
   <canvas id="view"></canvas>
+  <div id="lines" aria-hidden="true"></div>
 
   <div id="hud" hidden>
     <div id="clock"><b id="time">0.0</b><span id="best"></span></div>
     <canvas id="map" width="160" height="260" aria-hidden="true"></canvas>
-    <div id="speed"><b id="mph">0</b> mph</div>
+    <div id="speed"><b id="mph">0</b> mph<div id="tank"><i id="fuel"></i></div><small id="tank-text">Nitro</small></div>
     <div id="note" role="status"></div>
-    <div id="points">0</div>
+    <div id="points"><span id="times"></span><b id="score">0</b></div>
     <div id="place"></div>
   </div>
   <div id="tags" aria-hidden="true"></div>
@@ -26,13 +27,14 @@
   <div id="touch" hidden>
     <div id="pad"></div>
     <div id="knob"><i></i></div>
+    <button id="t-nitro" class="pad">Nitro</button>
     <button id="t-slide" class="pad">Slide</button>
     <button id="t-tuck" class="pad">Tuck</button>
     <button id="t-pause" aria-label="Pause">II</button>
   </div>
 
   <main id="ui"></main>
-  <div id="load"><b>Sundown Run</b><span id="load-text">Building the road…</span></div>
+  <div id="load"><b>Sundown Run</b><span id="load-text">Getting ready…</span></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

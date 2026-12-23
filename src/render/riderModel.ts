@@ -1,107 +1,36 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp01, damp, lerp } from '../core/math';
-import { sculpt, type Blob } from './sculpt';
+import { bodies, image, texture, type BodyKind } from './assets';
 import { patch, sharp, time } from './shared';
 
 type V3 = [number, number, number];
 const enum B { hips, spine, chest, head, uarmL, farmL, handL, uarmR, farmR, handR, thighL, shinL, footL, thighR, shinR, footR, count }
 
-// ---- Standing reference body, metres. Faces -Z, own right is +X. ----
-const S = Math.SQRT1_2, UARM = 0.29, FARM = 0.27, THIGH = 0.43, SHIN = 0.42;
-const J = {
-  hips: [0, 0.96, 0] as V3, spine: [0, 1.08, 0] as V3, chest: [0, 1.24, 0] as V3, neck: [0, 1.5, 0.005] as V3, head: [0, 1.63, -0.015] as V3,
-  sh: [0.185, 1.435, 0.005] as V3, el: [0.185 + UARM * S, 1.435 - UARM * S, 0.005] as V3, wr: [0.185 + (UARM + FARM) * S, 1.435 - (UARM + FARM) * S, 0.005] as V3,
-  hip: [0.095, 0.93, 0] as V3, kn: [0.1, 0.5, 0] as V3, an: [0.1, 0.08, 0.02] as V3,
-};
-const mir = (p: V3, m: number): V3 => [p[0] * m, p[1], p[2]];
-const mix = (a: V3, b: V3, t: number): V3 => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const JOINTS = ['hips', 'spine', 'chest', 'head', 'uarmL', 'farmL', 'handL', 'uarmR', 'farmR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
 
-const blob = (a: V3, b: V3, ra: number, rb: number, bone: number, flat?: number): Blob => ({ a, b, ra, rb, bone, flat });
-const both = (f: (m: number, o: number) => Blob[]) => [...f(-1, 0), ...f(1, 3)];
-
-type Body = Record<'shirt' | 'jeans' | 'skin' | 'gloves' | 'shoes', THREE.BufferGeometry>;
-const bodies = new Map<number, Body>();
-/** `k` scales the mesh size: 1 for you, coarser for everyone else. */
-function bodyParts(k: number): Body {
-  const had = bodies.get(k); if (had) return had;
-  const shirt = sculpt({
-    cell: 0.0125 * k, blend: 0.05, rough: 0.0045, roughScale: 24,
-    blobs: [
-      blob([0, 0.86, 0.004], [0, 1.02, 0], 0.186, 0.163, B.hips, 1.28), blob([0, 1.02, 0], [0, 1.2, 0], 0.156, 0.168, B.spine, 1.4),
-      blob([0, 1.2, 0], [0, 1.36, 0.005], 0.172, 0.165, B.chest, 1.42), blob([-0.12, 1.4, 0.005], [0.12, 1.4, 0.005], 0.083, 0.083, B.chest),
-      blob([0, 1.42, 0.005], [0, 1.49, 0.01], 0.085, 0.064, B.chest),
-      ...both((m, o) => [blob(mir(J.sh, m), mir(mix(J.sh, J.el, 0.82), m), 0.072, 0.077, B.uarmL + o)]),
-    ],
-    cut: (x, y) => {
-      const along = ((Math.abs(x) - J.sh[0]) - (y - J.sh[1])) * S;
-      return Math.max(0.855 + 0.012 * Math.sin(x * 21) - y, y - 1.525, Math.abs(x) > 0.2 ? along - UARM * 0.8 : -1);
-    },
-  });
-  // Open the hem: a closed bottom would show when the rider folds forward.
-  { const p = shirt.attributes.position, keep: number[] = [], ix = shirt.index!, low = (i: number) => p.getY(ix.getX(i)) < 0.874;
-    for (let i = 0; i < ix.count; i += 3) if (!(low(i) && low(i + 1) && low(i + 2))) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
-    shirt.setIndex(keep); }
-  const jeans = sculpt({
-    cell: 0.0125 * k, blend: 0.045, rough: 0.0042, roughScale: 27,
-    blobs: [
-      blob([-0.05, 0.905, 0.005], [0.05, 0.905, 0.005], 0.12, 0.12, B.hips, 1.14),
-      ...both((m, o) => [
-        blob(mir([0.09, 0.86, 0.01], m), mir(J.kn, m), 0.098, 0.069, B.thighL + o), blob(mir(J.kn, m), mir([0.1, 0.13, 0.01], m), 0.067, 0.072, B.shinL + o),
-        blob(mir([0.1, 0.42, 0.03], m), mir([0.1, 0.28, 0.028], m), 0.058, 0.054, B.shinL + o),
-      ]),
-    ],
-    cut: (_x, y) => Math.max(0.085 - y, y - 0.955),
-  });
-  const skin = sculpt({
-    cell: 0.0105 * k, blend: 0.025,
-    blobs: [
-      blob([0, 1.42, 0.005], [0, 1.56, 0], 0.057, 0.054, B.chest), blob([0, 1.6, -0.01], [0, 1.68, -0.01], 0.078, 0.092, B.head), blob([0, 1.555, -0.055], [0, 1.6, -0.06], 0.042, 0.055, B.head),
-      ...both((m, o) => [
-        blob(mir(J.sh, m), mir(J.el, m), 0.05, 0.041, B.uarmL + o), blob(mir(J.el, m), mir(J.wr, m), 0.043, 0.028, B.farmL + o),
-        blob(mir(mix(J.el, J.wr, 0.15), m), mir(mix(J.el, J.wr, 0.45), m), 0.046, 0.039, B.farmL + o),
-      ]),
-    ],
-  });
-  const along = (d: number, side: number, z: number, m: number): V3 => {
-    const w = J.wr; return [(w[0] + (d - side) * S) * m, w[1] - (d + side) * S, w[2] + z];
-  };
-  const gloves = sculpt({
-    cell: 0.0062 * k, blend: 0.013,
-    blobs: both((m, o) => [
-      blob(along(-0.035, 0, 0, m), along(0.012, 0, 0, m), 0.034, 0.034, B.handL + o),
-      blob(along(0.03, 0, -0.018, m), along(0.075, 0, -0.018, m), 0.027, 0.024, B.handL + o), blob(along(0.03, 0, 0.018, m), along(0.075, 0, 0.018, m), 0.027, 0.024, B.handL + o),
-      ...[-0.031, -0.0105, 0.0105, 0.03].map((z, i) => blob(along(0.08, 0, z, m), along(0.142 - Math.abs(i - 1.3) * 0.009, 0.02, z * 1.12, m), 0.0125, 0.0105, B.handL + o)),
-      blob(along(0.02, 0.005, -0.034, m), along(0.07, 0.022, -0.062, m), 0.0145, 0.0115, B.handL + o),
-    ]),
-  });
-  const shoes = sculpt({
-    cell: 0.0085 * k, blend: 0.03,
-    blobs: both((m, o) => [
-      blob(mir([0.1, 0.045, 0.055], m), mir([0.1, 0.04, -0.06], m), 0.047, 0.047, B.footL + o), blob(mir([0.1, 0.035, -0.06], m), mir([0.104, 0.03, -0.155], m), 0.049, 0.043, B.footL + o),
-      blob(mir([0.1, 0.06, 0.03], m), mir([0.1, 0.115, 0.022], m), 0.047, 0.047, B.footL + o),
-    ]),
-    cut: (_x, y) => Math.max(-y, y - 0.13),
-  });
-  // Print sits on the back; everything facing forward uses the plain corner of the image.
-  const p = shirt.attributes.position, nn = shirt.attributes.normal, uv = new Float32Array(p.count * 2);
-  for (let i = 0; i < p.count; i++) if (nn.getZ(i) > -0.05 && Math.abs(p.getX(i)) < 0.21) { uv[i * 2] = p.getX(i) / 0.44 + 0.5; uv[i * 2 + 1] = (p.getY(i) - 0.86) / 0.67; } else { uv[i * 2] = 0.01; uv[i * 2 + 1] = 0.01; }
-  shirt.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  const body = { shirt, jeans, skin, gloves, shoes }; bodies.set(k, body); return body;
-}
-
-function shirtPrint(base: string, accent: string) {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 780; const g = c.getContext('2d')!;
-  g.fillStyle = base; g.fillRect(0, 0, 512, 780);
+/** Shirt colour, our print on the back, and the shading baked into the folds. */
+function shirtTexture(base: string, accent: string) {
+  const N = 1024, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d')!;
+  g.fillStyle = base; g.fillRect(0, 0, N, N);
   // Our own mark: a low sun sliced by a winding road.
-  const cx = 256, cy = 262, R = 104;
+  const cx = 0.547 * N, cy = 0.165 * N, R = 52;
   g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 6.283); g.clip();
   const gr = g.createLinearGradient(0, cy - R, 0, cy + R); gr.addColorStop(0, accent); gr.addColorStop(0.5, '#e8602a'); gr.addColorStop(1, '#8e2436'); g.fillStyle = gr; g.fillRect(cx - R, cy - R, R * 2, R * 2);
   g.strokeStyle = base; g.lineCap = 'round';
-  for (let i = 0; i < 26; i++) { const t = i / 25; g.lineWidth = 3 + t * 34; const y = cy - 6 + t * R * 1.1, x = cx + Math.sin(t * 5.2) * 46 * (0.35 + t * 0.6); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 1, y + 5); g.stroke(); }
+  for (let i = 0; i < 26; i++) { const t = i / 25, y = cy - 4 + t * R * 1.1, x = cx + Math.sin(t * 5.2) * 26 * (0.35 + t * 0.6); g.lineWidth = 2 + t * 19; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 1, y + 4); g.stroke(); }
   g.restore();
-  g.fillStyle = accent === '#f2efe6' || base === '#26282e' ? accent : '#37302b'; g.font = '700 46px "Barlow Condensed", Arial Narrow, sans-serif'; g.textAlign = 'center'; g.fillText('SUNDOWN RUN', cx, cy + R + 52);
+  const dark = parseInt(base.slice(1, 3), 16) + parseInt(base.slice(3, 5), 16) + parseInt(base.slice(5, 7), 16) < 380;
+  g.fillStyle = dark ? accent : '#37302b'; g.font = '700 21px "Barlow Condensed", Arial Narrow, sans-serif'; g.textAlign = 'center'; g.fillText('SUNDOWN RUN', cx, cy + R + 32);
+  g.fillStyle = '#e8602a'; g.beginPath(); g.arc(0.245 * N, 0.14 * N, 13, 0, 6.283); g.fill();
+  g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.55; g.drawImage(image('cloth-ao'), 0, 0, N, N);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+let jeansMap: THREE.Texture | null = null;
+/** The jeans picture is the lower left part of the clothing sheet. */
+function jeansTexture() {
+  if (!jeansMap) { const im = image('jeans'), c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d')!; g.drawImage(im, 0, 0); g.globalAlpha = 0.5; g.fillStyle = '#85827e'; g.fillRect(0, 0, c.width, c.height); jeansMap = new THREE.Texture(c); jeansMap.colorSpace = THREE.SRGBColorSpace; jeansMap.anisotropy = 8; jeansMap.repeat.set(1024 / 800, 1024 / 594); jeansMap.needsUpdate = true; }
+  return jeansMap;
 }
 
 function helmetTexture(stripe: string) {
@@ -124,8 +53,9 @@ interface Pose { p: V3; pe: V3; ce: V3; he: V3; hl: V3; hr: V3; el: V3; er: V3 }
 // Angles are [turn right, fold forward, tip right] in radians.
 const POSES = {
   stand: { p: [0.0, 0.95, 0.04], pe: [0.95, 0.04, 0], ce: [0.75, 0.12, 0], he: [0.1, 0.02, 0], hl: [-0.36, 0.98, -0.16], hr: [0.42, 0.98, 0.26], el: [-0.7, -0.2, 0.7], er: [0.7, -0.2, 0.7] },
-  crouch: { p: [-0.05, 0.69, 0.13], pe: [0.6, 0.62, 0], ce: [0.38, 0.92, 0], he: [0.05, 0.1, 0], hl: [-0.42, 0.62, -0.26], hr: [0.38, 0.6, -0.2], el: [-1, 0.1, 0.5], er: [1, 0.1, 0.5] },
-  tuck: { p: [-0.02, 0.8, 0.2], pe: [0.3, 1.02, 0], ce: [0.12, 1.36, 0], he: [0.02, 0.18, 0], hl: [-0.07, 1.0, 0.24], hr: [0.1, 1.01, 0.22], el: [-1, 0.35, -0.1], er: [1, 0.35, -0.1] },
+  crouch: { p: [-0.02, 0.63, 0.17], pe: [0.42, 0.86, 0], ce: [0.2, 1.18, 0], he: [0.04, 0.12, 0], hl: [-0.36, 0.42, -0.36], hr: [0.36, 0.40, -0.30], el: [-0.9, 0.3, 0.5], er: [0.9, 0.3, 0.5] },
+  tuck: { p: [-0.02, 0.78, 0.2], pe: [0.3, 1.0, 0], ce: [0.12, 1.34, 0], he: [0.02, 0.16, 0], hl: [-0.10, 1.03, 0.20], hr: [0.09, 1.05, 0.17], el: [-0.75, 0.75, -0.1], er: [0.75, 0.75, -0.1] },
+  boost: { p: [-0.02, 0.74, 0.16], pe: [0.3, 1.0, 0], ce: [0.1, 1.36, 0], he: [0.02, 0.2, 0], hl: [-0.36, 0.80, 0.52], hr: [0.36, 0.82, 0.50], el: [-0.9, 0.7, 0], er: [0.9, 0.7, 0] },
   slide: { p: [-0.33, 0.43, 0.1], pe: [0.25, 0.5, -0.5], ce: [0.15, 0.72, -0.78], he: [0.1, 0.12, -0.14], hl: [-0.98, 0.07, -0.02], hr: [0.3, 1.0, -0.3], el: [-0.3, 0.5, 1], er: [0.6, -0.8, 0.5] },
   cheer: { p: [0.0, 0.96, 0.04], pe: [0.75, 0.0, 0], ce: [0.45, -0.03, 0], he: [0.1, -0.05, 0], hl: [-0.72, 1.62, -0.1], hr: [0.72, 1.68, 0.08], el: [-0.2, -1, 0.3], er: [0.2, -1, 0.3] },
   push: { p: [0.02, 0.86, 0.02], pe: [0.2, 0.42, 0], ce: [0.1, 0.6, 0], he: [0.0, 0.1, 0], hl: [-0.4, 0.85, -0.35], hr: [0.4, 0.9, 0.3], el: [-0.6, 0, 1], er: [0.6, 0, 1] },
@@ -142,8 +72,8 @@ const mirrorPose = (p: Pose): Pose => {
 const FLAT = Object.fromEntries(NAMES.map((n) => [n, flatPose(POSES[n])])) as Record<PoseName, Float32Array>;
 const SLIDE_R = flatPose(mirrorPose(POSES.slide));
 
-export interface RiderLook { shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
-export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; cheer: boolean; idle: boolean }
+export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'african'; shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
+export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; boost?: number; cheer: boolean; idle: boolean }
 
 const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
 const eul = new THREE.Euler();
@@ -166,18 +96,16 @@ export class RiderModel {
   private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
-  private flap = { value: 0 };
+  private flap = { value: 0 }; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
+  private len = { uarm: 0, farm: 0, thigh: 0, shin: 0 }; private sole = 0;
 
   constructor(look: RiderLook, fine = true) {
-    const parts = bodyParts(fine ? 1.1 : 1.75);
+    const { parts, joints } = bodies[look.body], lod = fine ? 0 : 1;
     this.root.add(this.lean); this.lean.add(this.board);
-    const jp: V3[] = [];
-    jp[B.hips] = J.hips; jp[B.spine] = J.spine; jp[B.chest] = J.chest; jp[B.head] = J.neck;
-    for (const [m, o] of [[-1, 0], [1, 3]]) {
-      jp[B.uarmL + o] = mir(J.sh, m); jp[B.farmL + o] = mir(J.el, m); jp[B.handL + o] = mir(J.wr, m);
-      jp[B.thighL + o] = mir(J.hip, m); jp[B.shinL + o] = mir(J.kn, m); jp[B.footL + o] = mir(J.an, m);
-    }
-    for (let i = 0; i < B.count; i++) { const b = new THREE.Bone(); b.position.fromArray(jp[i]); this.bones.push(b); this.bind.push(new THREE.Vector3().fromArray(jp[i])); this.lean.add(b); }
+    JOINTS.forEach((n, i) => { const b = new THREE.Bone(), at = joints[n]; b.position.fromArray(at); this.bones.push(b); this.bind[i] = new THREE.Vector3().fromArray(at); this.lean.add(b); });
+    const D = (a: B, b: B) => this.bind[a].distanceTo(this.bind[b]);
+    this.len = { uarm: D(B.uarmL, B.farmL), farm: D(B.farmL, B.handL), thigh: D(B.thighL, B.shinL), shin: D(B.shinL, B.footL) };
+    this.sole = this.bind[B.footL].y - parts.shoes.boundingBox!.min.y;
     this.root.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(this.bones);
     const cloth = (m: THREE.MeshStandardMaterial, k: number) => patch(m, 'cloth' + k, (s) => {
@@ -191,18 +119,37 @@ export class RiderModel {
       const mesh = new THREE.SkinnedMesh(g, sharp(m)); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
       this.lean.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skeleton); return mesh;
     };
-    add(parts.shirt, cloth(new THREE.MeshStandardMaterial({ map: shirtPrint(look.shirt, look.accent), roughness: 0.92 }), 0.0045));
-    add(parts.jeans, cloth(new THREE.MeshStandardMaterial({ color: look.jeans, roughness: 0.95 }), 0.0022));
-    add(parts.skin, new THREE.MeshStandardMaterial({ color: '#a06a48', roughness: 0.62 }));
-    add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1a191a', roughness: 0.75 }));
-    add(parts.shoes, new THREE.MeshStandardMaterial({ color: '#201d1c', roughness: 0.8 }));
+    const folds = texture('cloth-n');
+    add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.93, side: THREE.DoubleSide }), 0.006));
+    add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 0.0025));
+    add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
+    add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
+    add(parts.shoes, new THREE.MeshStandardMaterial({ map: texture('shoes'), color: '#8f8a86', roughness: 0.8 }));
 
-    const head = this.bones[B.head], hm = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(g, sharp(m)); o.castShadow = true; head.add(o); return o; };
-    const shell = new THREE.SphereGeometry(0.137, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.64); shell.scale(0.94, 1.0, 1.1);
-    hm(shell, new THREE.MeshPhysicalMaterial({ map: helmetTexture(look.stripe), roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide })).position.set(0, 0.155, 0.0);
-    hm(new THREE.SphereGeometry(0.131, 24, 10, Math.PI * 1.16, Math.PI * 0.68, Math.PI * 0.42, Math.PI * 0.2).scale(0.97, 1.02, 1.13), new THREE.MeshStandardMaterial({ color: '#08090b', roughness: 0.08, metalness: 0.5 })).position.set(0, 0.155, -0.001);
-    hm(new THREE.TorusGeometry(0.128, 0.0085, 8, 32).rotateX(Math.PI / 2).scale(0.94, 1, 1.1), new THREE.MeshStandardMaterial({ color: '#0a0a0b', roughness: 0.8 })).position.set(0, 0.1, 0);
+    // Helmet, fitted to this head.
+    const neck = this.bind[B.head], top = new THREE.Box3(), p = parts.skin.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.y > joints.headTop[1] + 0.05) top.expandByPoint(v); }
+    const mid = top.getCenter(new THREE.Vector3()).sub(neck), half = top.getSize(new THREE.Vector3()).multiplyScalar(0.5), W = half.x + 0.03, DZ = half.z + 0.024, H = 0.124;
+    const cy = top.max.y - neck.y + 0.022 - H;
+    const head = this.bones[B.head], hm = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(g, sharp(m)); o.castShadow = true; o.position.set(mid.x, cy, mid.z); head.add(o); return o; };
+    const shell = new THREE.SphereGeometry(1, 40, 26, 0, Math.PI * 2, 0, Math.PI * 0.62), sp = shell.attributes.position;
+    // Longer at the back than over the brow, like a real half shell.
+    for (let i = 0; i < sp.count; i++) { const y = sp.getY(i), z = sp.getZ(i); sp.setXYZ(i, sp.getX(i) * W, (y < 0 ? y * (0.55 + 0.75 * clamp01(z * 0.5 + 0.5)) : y) * H, z * DZ); }
+    shell.computeVertexNormals();
+    hm(shell, new THREE.MeshPhysicalMaterial({ map: helmetTexture(look.stripe), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1, side: THREE.DoubleSide }));
+    const visor = new THREE.SphereGeometry(1, 40, 12, Math.PI * 1.1, Math.PI * 0.8, Math.PI * 0.45, Math.PI * 0.17), vp = visor.attributes.position;
+    for (let i = 0; i < vp.count; i++) { const e = Math.abs(vp.getX(i)) ** 3; vp.setY(i, lerp(vp.getY(i), 0.06, e * 0.8)); }
+    visor.computeVertexNormals();
+    hm(visor.scale(W - 0.002, H * 1.05, DZ + 0.012), new THREE.MeshStandardMaterial({ color: '#0a0b0d', roughness: 0.07, metalness: 0.6, side: THREE.DoubleSide }));
+    if (look.body === 'f') { // plait below the helmet
+      const curve = new THREE.CatmullRomCurve3([[0, -0.1, 0.075], [0.01, -0.17, 0.13], [0.0, -0.27, 0.15], [-0.01, -0.36, 0.145]].map((q) => new THREE.Vector3(...(q as V3)))), hair = new THREE.TubeGeometry(curve, 22, 0.026, 9), hp = hair.attributes.position, uv = hair.attributes.uv, c = new THREE.Vector3();
+      for (let i = 0; i < hp.count; i++) { const t = uv.getX(i), k = (0.82 + 0.3 * Math.abs(Math.sin(t * 17))) * (1 - 0.65 * t * t * t); curve.getPointAt(t, c); hp.setXYZ(i, c.x + (hp.getX(i) - c.x) * k, c.y + (hp.getY(i) - c.y) * k, c.z + (hp.getZ(i) - c.z) * k); }
+      hair.computeVertexNormals(); hm(hair, new THREE.MeshStandardMaterial({ color: '#2a1a12', roughness: 0.7 })).position.y = 0.1;
+    }
     this.headAnchor.position.set(0, 0.52, 0); head.add(this.headAnchor);
+
+    for (let i = 0; i < 2; i++) { const j = new THREE.Group(), can = new THREE.Mesh(canGeometry, sharp(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.3 }))); can.castShadow = true; j.add(can, new THREE.Mesh(flameGeometry, flameMaterial())); j.visible = false; this.lean.add(j); this.jets.push(j); }
+    this.glow = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 4.2).rotateX(-Math.PI / 2).translate(0, 0.03, 1.7), glowMaterial()); this.glow.visible = false; this.root.add(this.glow);
 
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D) => { const o = new THREE.Mesh(g, sharp(m)); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
     const deck = mesh(deckGeometry(), new THREE.MeshStandardMaterial({ color: '#8a5a33', roughness: 0.6 }), this.board); deck.position.y = 0.125;
@@ -227,7 +174,8 @@ export class RiderModel {
     if (m.crash > 0) W.push([FLAT.fall, 1]);
     else if (m.cheer) W.push([FLAT.cheer, 1]);
     else {
-      const rest = 1 - slide, push = m.push * rest, tuck = m.tuck * rest * (1 - push), left = Math.max(0, rest - push - tuck);
+      const rest = 1 - slide, push = m.push * rest, jet = (m.boost ?? 0) * rest, tuck = m.tuck * rest * (1 - push) * (1 - jet), left = Math.max(0, rest * (1 - jet) - push - tuck);
+      W.push([FLAT.boost, jet]);
       W.push([m.slideDir < 0 ? FLAT.slide : SLIDE_R, slide], [FLAT.push, push], [FLAT.tuck, tuck], [FLAT.crouch, left * clamp01(carve)], [FLAT.stand, left * (1 - clamp01(carve))]);
     }
     P.fill(0); for (const [p, w] of W) for (let i = 0; i < P.length; i++) P[i] += p[i] * w;
@@ -243,7 +191,7 @@ export class RiderModel {
     const steer = this.roll * 0.35; this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
     this.spin += (m.v * dt) / 0.037; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
     if (m.crash > 0) { this.board.position.set(0.7, 0.02, -0.5); this.board.rotation.z = 2.6; } else this.board.position.set(0, 0, 0);
-    this.stride += dt * 6.2;
+    this.stride += dt * 6.2; this.fire = damp(this.fire, m.crash > 0 ? 0 : m.boost ?? 0, 12, dt);
     this.solve(m, slide);
   }
 
@@ -273,9 +221,9 @@ export class RiderModel {
     const leg = (o3: number, f: { pos: THREE.Vector3; yaw: number }) => {
       const hip = tmp.a.copy(bv(B.thighL + o3)).sub(bv(B.hips)).applyQuaternion(qh).add(pelvis).clone();
       const fq = new THREE.Quaternion().setFromEuler(eul.set(0, -f.yaw, m.crash > 0 ? 0 : tilt, 'YXZ'));
-      const ankle = new THREE.Vector3(0, J.an[1], 0.02).applyQuaternion(fq).add(f.pos);
+      const ankle = new THREE.Vector3(0, this.sole, 0.035).applyQuaternion(fq).add(f.pos);
       const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw));
-      this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, THIGH, SHIN, 1); put(B.footL + o3, ankle, fq);
+      this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, this.len.thigh, this.len.shin, 1); put(B.footL + o3, ankle, fq);
     };
     leg(0, L); leg(3, Rf);
 
@@ -283,10 +231,13 @@ export class RiderModel {
       const sh = tmp.a.copy(bv(B.uarmL + o3)).sub(bv(B.chest)).applyQuaternion(qc).add(chest).clone();
       const hand = new THREE.Vector3(o[h], o[h + 1], o[h + 2]);
       const pole = new THREE.Vector3(o[e], o[e + 1], o[e + 2]);
-      const wrist = this.limb(B.uarmL + o3, B.farmL + o3, sh, hand, pole, UARM, FARM, -1);
+      const wrist = this.limb(B.uarmL + o3, B.farmL + o3, sh, hand, pole, this.len.uarm, this.len.farm, -1);
       q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion);
     };
     arm(0, 12, 18); arm(3, 15, 21);
+    // The nitro bottles sit in the palms and point backwards.
+    this.jets.forEach((j, i) => { j.visible = this.fire > 0.03; if (!j.visible) return; j.position.copy(q[i ? B.handR : B.handL].position); j.position.y -= 0.045; j.position.z += 0.07; j.rotation.set(0.12, (i ? -1 : 1) * 0.1, 0); j.scale.setScalar(Math.min(1, this.fire * 3)); (j.children[1] as THREE.Mesh).scale.set(1, 1, this.fire * (0.85 + 0.2 * Math.sin(t * 71 + i * 2) + 0.1 * Math.sin(t * 113))); });
+    this.glow.visible = this.fire > 0.03; (this.glow.material as THREE.ShaderMaterial).uniforms.k.value = this.fire * (0.85 + 0.15 * Math.sin(t * 83));
   }
 
   /** Two-bone reach. `bend` is +1 for knees (pole points forward) and -1 for elbows. */
@@ -305,8 +256,23 @@ export class RiderModel {
     return end;
   }
 
-  dispose() { this.root.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) { m.map?.dispose(); m.dispose(); } }); }
+  dispose() { this.root.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) { if (m.map instanceof THREE.CanvasTexture) m.map.dispose(); m.dispose(); } }); }
 }
+
+/** Red hand bottle with a steel nozzle, pointing towards +z. */
+const canGeometry = (() => {
+  const part = (r0: number, r1: number, l: number, z: number, c: string) => { const g = new THREE.CylinderGeometry(r1, r0, l, 16).rotateX(Math.PI / 2).translate(0, 0, z).toNonIndexed(), k = new THREE.Color(c), a = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) k.toArray(a, i); return g.setAttribute('color', new THREE.BufferAttribute(a, 3)); };
+  return mergeGeometries([part(0.02, 0.036, 0.03, -0.115, '#b71c14'), part(0.036, 0.036, 0.09, -0.055, '#c62017'), part(0.0365, 0.0365, 0.035, 0.0, '#efe9dc'), part(0.036, 0.036, 0.03, 0.03, '#c62017'), part(0.036, 0.016, 0.03, 0.06, '#c62017'), part(0.013, 0.013, 0.03, 0.085, '#7d7f84'), part(0.014, 0.024, 0.035, 0.115, '#54565c')])!;
+})();
+const flameGeometry = new THREE.CylinderGeometry(0.075, 0.03, 1.25, 20, 14, true).rotateX(Math.PI / 2).translate(0, 0, 0.75);
+const additive = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor } as const;
+const flameMaterial = () => new THREE.ShaderMaterial({
+  ...additive, uniforms: { time },
+  vertexShader: 'uniform float time; varying float vL, vF; varying vec3 vP; void main(){ vec3 p=position; vL=clamp((p.z-.125)/1.25,0.,1.); float w=sin(vL*19.-time*46.+p.x*20.)*vL; p.xy*=1.-vL*.72; p.x+=w*.022; p.y+=cos(vL*15.-time*39.)*vL*.02; vP=position; vec4 v=modelViewMatrix*vec4(p,1.); vec3 n=normalize(normalMatrix*vec3(normal.xy,0.)); vF=abs(dot(n,normalize(-v.xyz))); gl_Position=projectionMatrix*v; }',
+  fragmentShader: 'uniform float time; varying float vL, vF; varying vec3 vP; void main(){ float a=pow(vF,1.5)*(1.-smoothstep(.15,1.,vL)); float d=.75+.35*sin(vL*42.-time*60.); vec3 c=mix(vec3(1.1,1.7,3.4),vec3(3.2,1.05,.22),smoothstep(.05,.5,vL)); gl_FragColor=vec4(c*a*d*1.5,1.); }',
+});
+const glowMaterial = () => new THREE.ShaderMaterial({ ...additive, uniforms: { k: { value: 0 } }, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'uniform float k; varying vec2 vU; void main(){ float a=max(0.,exp(-dot(vU,vU)*3.2)-.041); gl_FragColor=vec4(vec3(1.,.42,.14)*a*k*.26,1.); }' });
+
 const FWD = new THREE.Vector3(0, 0, -1);
 
 function gripShape() {
@@ -317,12 +283,12 @@ function gripShape() {
 }
 
 export const LOOKS: RiderLook[] = [
-  { shirt: '#dcd8cf', accent: '#ffc04a', stripe: '#e9e6df', jeans: '#2b3850', wheels: '#e23a1c' },
-  { shirt: '#b5452c', accent: '#f4d9a0', stripe: '#f4d9a0', jeans: '#3a3a3c', wheels: '#e8c23a' },
-  { shirt: '#2f6f73', accent: '#f2efe6', stripe: '#8fd0c8', jeans: '#51463a', wheels: '#e8e2d4' },
-  { shirt: '#d9a13b', accent: '#7a2a1c', stripe: '#d9a13b', jeans: '#23304a', wheels: '#2f8f8a' },
-  { shirt: '#26282e', accent: '#ff6a2b', stripe: '#ff6a2b', jeans: '#1d1f24', wheels: '#ff6a2b' },
-  { shirt: '#7d8f5a', accent: '#f0e3b8', stripe: '#f0e3b8', jeans: '#33415c', wheels: '#d9d4c8' },
-  { shirt: '#8a4a6b', accent: '#ffd0a0', stripe: '#ffd0a0', jeans: '#2a2c33', wheels: '#7fc7d9' },
-  { shirt: '#4a6fa5', accent: '#ffe1a8', stripe: '#dfe8f5', jeans: '#6a5a45', wheels: '#f08a2c' },
+  { body: 'm', skin: 'asian', shirt: '#e4e0d7', accent: '#ffc04a', stripe: '#e9e6df', jeans: '#b0a596', wheels: '#e23a1c' },
+  { body: 'm', skin: 'asian', shirt: '#b5452c', accent: '#f4d9a0', stripe: '#f4d9a0', jeans: '#6b6a70', wheels: '#e8c23a' },
+  { body: 'f', skin: 'asian', shirt: '#2f6f73', accent: '#f2efe6', stripe: '#8fd0c8', jeans: '#a8a4a4', wheels: '#e8e2d4' },
+  { body: 'f', skin: 'african', shirt: '#d9a13b', accent: '#7a2a1c', stripe: '#d9a13b', jeans: '#7d87a0', wheels: '#2f8f8a' },
+  { body: 'm', skin: 'african', shirt: '#2b2d34', accent: '#ff6a2b', stripe: '#ff6a2b', jeans: '#4c4d55', wheels: '#ff6a2b' },
+  { body: 'm', skin: 'caucasian', shirt: '#7d8f5a', accent: '#f0e3b8', stripe: '#f0e3b8', jeans: '#9aa2b4', wheels: '#d9d4c8' },
+  { body: 'f', skin: 'caucasian', shirt: '#9a4a6b', accent: '#ffd0a0', stripe: '#ffd0a0', jeans: '#6e7078', wheels: '#7fc7d9' },
+  { body: 'f', skin: 'asian', shirt: '#4a6fa5', accent: '#ffe1a8', stripe: '#dfe8f5', jeans: '#c4b7a0', wheels: '#f08a2c' },
 ];

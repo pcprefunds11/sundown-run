@@ -1,72 +1,54 @@
 import * as THREE from 'three';
 import { LEAD_IN, ROAD_HALF, type Track } from '../core/track';
 import { rng } from '../core/math';
+import type { Theme } from '../core/courses';
+import { texture } from './assets';
 import { patch } from './shared';
 import { CHUNK } from './land';
 
-const TILE = 24;
-
-function canvas(w: number, h: number) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  return [c, c.getContext('2d', { willReadFrequently: true })!] as const;
-}
-
-/** Asphalt with worn paint; colour in one image, shine in the other. */
-function asphalt() {
-  const W = 1024, H = 2048, [c, g] = canvas(W, H), r = rng(3), px = (m: number) => ((m + ROAD_HALF) / (2 * ROAD_HALF)) * W;
-  g.fillStyle = '#4b4743'; g.fillRect(0, 0, W, H);
-  // Tyre tracks polished darker, lane centres and edges lighter.
-  for (const lane of [-2.1, 2.1]) for (const wheel of [-0.8, 0.8]) {
-    const x = px(lane + wheel), gr = g.createLinearGradient(x - 60, 0, x + 60, 0);
-    gr.addColorStop(0, 'rgba(28,26,25,0)'); gr.addColorStop(0.5, 'rgba(28,26,25,.34)'); gr.addColorStop(1, 'rgba(28,26,25,0)');
-    g.fillStyle = gr; g.fillRect(x - 60, 0, 120, H);
-  }
-  for (let i = 0; i < 46; i++) {
-    const x = r() * W, y = r() * H, s = 30 + r() * 150;
-    for (const oy of [-H, 0, H]) {
-      const gr = g.createRadialGradient(x, y + oy, 0, x, y + oy, s), k = r() > 0.5 ? '118,108,98' : '30,28,27';
-      gr.addColorStop(0, `rgba(${k},.16)`); gr.addColorStop(1, `rgba(${k},0)`); g.fillStyle = gr; g.fillRect(x - s, y + oy - s, s * 2, s * 2);
-    }
-  }
-  const line = (m: number, w: number, colour: string) => { g.fillStyle = colour; g.fillRect(px(m) - (w * W) / (4 * ROAD_HALF), 0, (w * W) / (2 * ROAD_HALF), H); };
-  line(-0.13, 0.12, '#c98a1c'); line(0.13, 0.12, '#c98a1c');
-  line(-4.2, 0.11, '#c9c2b4'); line(4.2, 0.11, '#c9c2b4');
-  const im = g.getImageData(0, 0, W, H), d = im.data;
-  const [rc, rg] = canvas(W / 2, H / 2), ri = rg.createImageData(W / 2, H / 2);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = (y * W + x) * 4, n = r(), paint = d[i] > 150;
-    let k = 0.78 + n * 0.44; if (n > 0.985) k = 1.75; if (n < 0.03) k = 0.45;
-    if (paint && r() < 0.16) { d[i] = 84; d[i + 1] = 78; d[i + 2] = 72; }
-    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
-    if (!(x & 1) && !(y & 1)) {
-      const j = ((y >> 1) * (W >> 1) + (x >> 1)) * 4;
-      ri.data[j] = 0; ri.data[j + 1] = paint ? 135 : 118 + n * 62 + (d[i] > 80 ? 14 : 0); ri.data[j + 2] = 0; ri.data[j + 3] = 255;
-    }
-  }
-  g.putImageData(im, 0, 0); rg.putImageData(ri, 0, 0);
-  const tex = (cv: HTMLCanvasElement, srgb: boolean) => {
-    const t = new THREE.CanvasTexture(cv); t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t;
-  };
-  return { map: tex(c, true), rough: tex(rc, false) };
+/** Asphalt built in the shader from metres across and along the road, so paint stays crisp at any distance. */
+function asphalt(T: Theme, noise: THREE.Texture) {
+  const R = T.road, wet = R.wet ?? 0, mat = new THREE.MeshStandardMaterial({ color: R.tint, roughness: 0.9, metalness: 0, envMapIntensity: wet ? 1.5 : 0.8 });
+  const layout = { double: 'line(m.x-.13,.06)+line(m.x+.13,.06)', dash: 'line(m.x,.06)*step(fract(m.y/9.),.45)', single: 'line(m.x,.07)', none: '0.' }[R.centre];
+  return patch(mat, `road${R.centre}${R.edge ? 1 : 0}${wet}`, (s) => {
+    Object.assign(s.uniforms, { nz: { value: noise }, asp: { value: texture('asphalt') }, aspN: { value: texture('asphalt-n') }, paintC: { value: new THREE.Color(R.paint) }, edgeC: { value: new THREE.Color(R.edge ?? '#000') } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 road; varying vec3 vW; varying vec2 vR;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position; vR = road;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vW; varying vec2 vR; uniform sampler2D nz, asp, aspN; uniform vec3 paintC, edgeC; float gPaint, gPool, gNear;
+      float h1(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+      float line(float x, float half_){ float w=fwidth(x)*.7+.004; return smoothstep(half_+w,half_-w,abs(x)); }`)
+      .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+        vec2 m=vR; float dist=length(vW-cameraPosition); gNear=exp(-dist*.03);
+        vec3 t1=texture2D(asp,m/2.1).rgb, t2=texture2D(asp,m.yx/6.7+.31).rgb;
+        t2=mix(t2,texture2D(asp,m,9.).rgb,.55);
+        vec3 grain=mix(t2*1.05,t1*.7+t2*.35,smoothstep(70.,8.,dist));
+        float w1=texture2D(nz,vec2(m.x*.05,m.y*.016)).g, w2=texture2D(nz,vec2(m.x*.02,m.y*.0045)).b, w3=texture2D(nz,m*.11).r;
+        float wheel=exp(-pow((abs(abs(m.x)-2.1)-.78)*2.6,2.));
+        vec3 col=diffuseColor.rgb*grain*5.4*(.80+w1*.24+w2*.24)*(1.-wheel*.17);
+        col*=mix(1.,.82+.32*w3,.4);
+        // Repair patches: darker rectangles with a sealed rim.
+        vec2 cell=vec2(floor((m.x+4.8)/2.4),floor(m.y/11.)); float hp=h1(cell+3.1);
+        if(hp>.90){ vec2 q=vec2(fract((m.x+4.8)/2.4)*2.4,fract(m.y/11.)*11.); vec2 lo=vec2(.2,1.+h1(cell)*3.), hi=vec2(2.1+.2*h1(cell+5.),5.+h1(cell+9.)*5.);
+          vec2 in_=min(q-lo,hi-q); float d=min(in_.x,in_.y); col*=mix(1.,.76,smoothstep(0.,.03,d)); col*=1.-.5*smoothstep(.07,.03,abs(d)); }
+        // Dusty, broken edges.
+        float edge=smoothstep(4.1,4.75,abs(m.x)+w3*.5); col=mix(col,col*1.12+diffuse*.05,edge*.7);
+        gPaint=${layout}; float eg=${R.edge ? 'line(abs(m.x)-4.2,.055)' : '0.'};
+        float wear=smoothstep(.20,.52,w3*.6+t1.g*1.5+w1*.35); gPaint*=wear; eg*=wear;
+        col=mix(col,paintC*(.55+t1.g*1.6),gPaint*.94); col=mix(col,edgeC*(.5+t1.g*1.5),eg*.9); gPaint=max(gPaint,eg);
+        gPool=${wet ? 'smoothstep(.42,.62,w1*.55+w3*.45+wheel*.13)' : '0.'}; col*=1.-${(wet * 0.45).toFixed(2)};
+        diffuseColor.rgb=col;`)
+      .replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
+        roughnessFactor=${wet ? 'mix(.34,.045,gPool)' : 'clamp(.80-wheel*.13+w2*.16-w1*.10-gPaint*.12,.45,1.)'};`)
+      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        { vec2 g=(texture2D(aspN,vR/2.1).xy*2.-1.)*gNear*${wet ? '.35*(1.-gPool)' : '.62'};
+          vec3 T_=normalize(dFdx(vViewPosition)*dFdy(vR.y)-dFdy(vViewPosition)*dFdx(vR.y)); vec3 B_=cross(normal,T_);
+          normal=normalize(normal-T_*g.x-B_*g.y); }`);
+  });
 }
 
 export function buildRoad(track: Track, noise: THREE.Texture) {
-  const group = new THREE.Group(), { map, rough } = asphalt();
-  const mat = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, roughness: 1, metalness: 0, envMapIntensity: 0.85 });
-  patch(mat, 'road', (s) => {
-    s.uniforms.nz = { value: noise };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW; uniform sampler2D nz;')
-      .replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
-        float w1=texture2D(nz,vW.xz*.021).g, w2=texture2D(nz,vW.xz*.0053).b;
-        roughnessFactor=clamp(roughnessFactor*(.72+w1*.5),.3,1.);
-        diffuseColor.rgb*=.66+w1*.34+w2*.36;`)
-      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-        { float e=.01; vec2 q=vW.xz*.9; float h0=texture2D(nz,q).r; vec3 g=vec3(texture2D(nz,q+vec2(e,0.)).r-h0,0.,texture2D(nz,q+vec2(0.,e)).r-h0);
-          normal=normalize(normal-(viewMatrix*vec4(g*.55*exp(-length(vW-cameraPosition)*.02),0.)).xyz); }`);
-  });
+  const group = new THREE.Group(), T = track.course.theme, mat = asphalt(T, noise);
 
   const XS = [-ROAD_HALF - 0.25, -ROAD_HALF, -2.4, 0, 2.4, ROAD_HALF, ROAD_HALF + 0.25], W = XS.length, STEP = 2;
   const p = { x: 0, y: 0, z: 0 }, first = -LEAD_IN, rows = Math.floor((track.end + LEAD_IN) / STEP);
@@ -74,34 +56,32 @@ export function buildRoad(track: Track, noise: THREE.Texture) {
     const r1 = Math.min(rows, r0 + CHUNK / STEP), pos: number[] = [], uv: number[] = [], idx: number[] = [];
     for (let r = r0; r <= r1; r++) for (let j = 0; j < W; j++) {
       const s = first + r * STEP, lip = j === 0 || j === W - 1;
-      track.point(s, XS[j], p); pos.push(p.x, p.y - (lip ? 0.16 : 0), p.z); uv.push((XS[j] + ROAD_HALF) / (2 * ROAD_HALF), s / TILE);
+      track.point(s, XS[j], p); pos.push(p.x, p.y - (lip ? 0.16 : 0), p.z); uv.push(XS[j], s + LEAD_IN);
       if (r < r1 && j < W - 1) { const a = (r - r0) * W + j; idx.push(a, a + 1, a + W, a + 1, a + W + 1, a + W); }
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('road', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx); g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; group.add(m);
   }
 
-  // Tar repairs: thin dark lines wandering along the lanes.
+  // Sealed cracks: dark tar wandering down and across the lanes.
   const r = rng(77), pos: number[] = [], idx: number[] = [];
   for (let s = -60; s < track.end - 60;) {
-    const len = 12 + r() * 42, a0 = r() * 9, across = r() < 0.3;
-    let d = (r() - 0.5) * 7;
-    const base = pos.length / 3;
-    const count = Math.floor(len / 0.5);
+    const across = r() < 0.34, len = across ? 9 : 16 + r() * 46, a0 = r() * 9, base = pos.length / 3, count = Math.floor(len / 0.4), fat = 0.014 + r() * 0.014;
+    let d = (r() - 0.5) * 7, drift = (r() - 0.5) * 0.05;
     for (let i = 0; i <= count; i++) {
-      const w = 0.018 + 0.014 * r();
-      if (across) { d = -ROAD_HALF + (i / count) * 2 * ROAD_HALF; } else d += (Math.sin(i * 0.23 + a0) * 0.07 + (r() - 0.5) * 0.12);
+      const w = fat * (0.55 + r() * 0.9) * (i < 3 || i > count - 3 ? 0.4 : 1);
+      if (across) d = -ROAD_HALF + 0.3 + (i / count) * (2 * ROAD_HALF - 0.6); else { drift += (r() - 0.5) * 0.05; drift *= 0.93; d += drift + Math.sin(i * 0.31 + a0) * 0.05 + (r() - 0.5) * 0.13; }
       d = Math.max(-4.5, Math.min(4.5, d));
-      const at = across ? s + Math.sin(i * 0.4 + a0) * 0.25 + i * 0.05 : s + i * 0.5;
+      const at = across ? s + Math.sin(i * 0.5 + a0) * 0.35 + r() * 0.18 : s + i * 0.4;
       for (const k of [-1, 1]) { track.point(at + (across ? k * w : 0), d + (across ? 0 : k * w), p); pos.push(p.x, p.y + 0.004, p.z); }
       if (i < count) { const b = base + i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
     }
-    s += 9 + r() * 34;
+    s += (6 + r() * 26) / T.road.cracks;
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const tar = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#0d0c0c', roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  const tar = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#0b0a0a', roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
   tar.receiveShadow = true; group.add(tar);
 
   group.add(chequer(track, 0, 0.6), chequer(track, track.length, 1.2));

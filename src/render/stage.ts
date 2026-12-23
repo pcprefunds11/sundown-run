@@ -6,24 +6,26 @@ import type { Traffic } from '../game/traffic';
 import { Cars } from './cars';
 import { Land, buildLand } from './land';
 import { makeOcean } from './ocean';
-import { buildGrass, buildRocks, buildTrees } from './plants';
+import { buildForest, buildGrass, buildRocks, buildTrees } from './plants';
 import { Post } from './post';
 import { buildFlags, buildPoles, buildSigns } from './props';
+import { buildBanners, buildGuards, buildLamps, buildLandmarks, buildTown, type Lamp } from './town';
+import { makeWeather } from './weather';
 import { buildRoad } from './road';
 import { LOOKS, RiderModel, type RiderMotion } from './riderModel';
-import { SUN, SUN_COLOR, installHaze, noiseTexture, time } from './shared';
+import { SUN, installHaze, noiseTexture, setLight, time } from './shared';
 import { Sky } from './sky';
 import { Smoke } from './smoke';
 
 export type Quality = 'low' | 'medium' | 'high';
 const Q = {
-  low: { dpr: 1, samples: 2, blur: 5, rays: false, shadow: 1024, grass: 20000, reach: 110, plants: 0.55, sky: 1024 },
-  medium: { dpr: 1.5, samples: 2, blur: 7, rays: true, shadow: 1536, grass: 50000, reach: 170, plants: 0.8, sky: 2048 },
-  high: { dpr: 2, samples: 4, blur: 11, rays: true, shadow: 2048, grass: 95000, reach: 230, plants: 1.1, sky: 4096 },
+  low: { dpr: 1, samples: 2, blur: 5, rays: false, shadow: 1024, grass: 20000, reach: 110, plants: 0.55, sky: 1024, forest: 4000, town: 0.5 },
+  medium: { dpr: 1.5, samples: 2, blur: 7, rays: true, shadow: 1536, grass: 50000, reach: 170, plants: 0.8, sky: 2048, forest: 9000, town: 0.8 },
+  high: { dpr: 2, samples: 4, blur: 11, rays: true, shadow: 2048, grass: 95000, reach: 230, plants: 1.1, sky: 4096, forest: 16000, town: 1 },
 };
 
-interface World { track: Track; land: Land; group: THREE.Group }
-export interface CameraTarget { s: number; d: number; v: number; psi: number; lat: number; slide: number }
+interface World { track: Track; land: Land; group: THREE.Group; lamps: Lamp[] }
+export interface CameraTarget { s: number; d: number; v: number; psi: number; lat: number; slide: number; boost?: number }
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -31,9 +33,9 @@ export class Stage {
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.15, 11000);
   readonly smoke = new Smoke();
   world!: World;
-  private post: Post; private sky: Sky; private noise = noiseTexture(); private sun = new THREE.DirectionalLight();
-  private worlds = new Map<CourseId, World>(); private cars: Cars | null = null; private riders = new Map<string, RiderModel>();
-  private ocean: THREE.Mesh; private fog = new THREE.FogExp2('#8ea3b5', 0.00016);
+  private post: Post; private sky: Sky | null = null; private noise = noiseTexture(); private sun = new THREE.DirectionalLight();
+  private weather: ReturnType<typeof makeWeather> | null = null; private bulbs: THREE.PointLight[] = []; private cars: Cars | null = null; private riders = new Map<string, RiderModel>();
+  private ocean: THREE.Mesh | null = null; private fog = new THREE.FogExp2('#8ea3b5', 0.00016);
   private scale = 1; private slow = 0; private fast = 0; private f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
   private cam = { aside: 0, d: 0, h: 0, roll: 0, fov: 62, back: 3.6, ready: false }; private shake = 0;
   fade = 1;
@@ -46,13 +48,10 @@ export class Stage {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.toneMapping = THREE.NoToneMapping; this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.sky = new Sky(this.renderer, q.sky);
-    this.scene.fog = this.fog; this.scene.environment = this.sky.env; this.scene.environmentIntensity = 0.62;
-    this.ocean = makeOcean(this.sky.texture, this.noise, this.fog);
-    this.sun.color.copy(SUN_COLOR); this.sun.intensity = 6.2; this.sun.castShadow = true;
+    this.scene.fog = this.fog; this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(q.shadow, q.shadow); const c = this.sun.shadow.camera; c.left = -34; c.right = 34; c.top = 34; c.bottom = -34; c.near = 1; c.far = 260;
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 2.5;
-    this.scene.add(this.sky.mesh, this.ocean, this.sun, this.sun.target, this.smoke.mesh);
+    this.scene.add(this.sun, this.sun.target, this.smoke.mesh);
     this.post = new Post(this.renderer, { samples: q.samples, blurSteps: q.blur, rays: q.rays });
     this.resize(); addEventListener('resize', () => this.resize());
   }
@@ -72,21 +71,32 @@ export class Stage {
     else if (this.fast > 14 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.1); this.fast = 0; this.resize(); }
   }
 
+  /** Only one map is kept in memory at a time, so phones do not run out. */
   setCourse(id: CourseId) {
-    let w = this.worlds.get(id);
-    if (!w) {
-      const q = Q[this.quality], track = new Track(id), land = new Land(track), group = new THREE.Group();
-      group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildRocks(land, this.noise, q.plants), buildPoles(land), buildFlags(land), buildSigns(land));
-      group.traverse((o) => { if (!(o as THREE.InstancedMesh).isInstancedMesh) { o.updateMatrix(); } });
-      w = { track, land, group }; this.worlds.set(id, w);
-    }
-    if (this.world) this.scene.remove(this.world.group);
-    this.world = w; this.scene.add(w.group); this.ocean.visible = id === 'coast';
-    this.cam.ready = false; return w;
+    if (this.world?.track.course.id === id) { this.cam.ready = false; return this.world; }
+    const q = Q[this.quality], track = new Track(id), T = track.course.theme, scene = this.scene;
+    if (this.world) { scene.remove(this.world.group); discard(this.world.group); }
+    if (this.cars) { scene.remove(this.cars.group); this.cars.dispose(); this.cars = null; }
+    for (const o of [this.sky?.mesh, this.ocean, this.weather?.mesh, ...this.bulbs]) if (o) scene.remove(o);
+    this.sky?.dispose(); this.weather?.dispose(); if (this.ocean) discard(this.ocean); this.ocean = this.weather = null; this.bulbs = [];
+
+    setLight(track.course); this.fog.color.setRGB(...T.haze.color); this.fog.density = T.haze.density;
+    this.sky = new Sky(this.renderer, q.sky, T); scene.environment = this.sky.env; scene.environmentIntensity = T.light.ambient * 1.55; scene.add(this.sky.mesh);
+    this.sun.color.setRGB(...T.light.color); this.sun.intensity = T.light.power;
+    if (T.sea) { this.ocean = makeOcean(this.sky.texture, this.noise, this.fog, T.sky.night ? 0.15 : 1); scene.add(this.ocean); }
+    if (T.weather) { this.weather = makeWeather(T.weather, this.quality === 'low' ? 0.4 : 1); scene.add(this.weather.mesh); }
+    this.post.setLook(T.exposure, T.sky.glow, T.sky.night ? 0 : Math.min(1, T.haze.glow * 1.35));
+
+    const land = new Land(track), group = new THREE.Group(), lit = buildLamps(land);
+    group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildForest(land, q.forest), buildRocks(land, q.plants), buildFlags(land), buildSigns(land), buildTown(land, q.town), buildGuards(land), buildBanners(land), buildLandmarks(land), lit.group);
+    if (T.poles) group.add(buildPoles(land));
+    if (lit.lamps.length) for (let i = 0; i < 3; i++) { const b = new THREE.PointLight(T.lampColor ?? '#ffd9a0', 0, 26, 1.7); this.bulbs.push(b); scene.add(b); }
+    group.traverse((o) => { if (!(o as THREE.InstancedMesh).isInstancedMesh) o.updateMatrix(); });
+    this.world = { track, land, group, lamps: lit.lamps }; scene.add(group); this.cam.ready = false; return this.world;
   }
 
   setTraffic(t: Traffic) {
-    if (this.cars) this.scene.remove(this.cars.group);
+    if (this.cars) { this.scene.remove(this.cars.group); this.cars.dispose(); }
     this.cars = new Cars(this.world.track, t); this.scene.add(this.cars.group);
   }
 
@@ -120,14 +130,14 @@ export class Stage {
     const want = lerp(f.heading, ahead, 0.62) + t.psi * 0.55;
     if (!c.ready) { c.h = want; c.d = t.d; c.roll = 0; c.ready = true; this.post.cut(); }
     c.h = damp(c.h, want, 5, dt); c.d = damp(c.d, t.d, 7, dt); c.roll = damp(c.roll, -t.lat * 0.0042, 3.5, dt);
-    c.fov = damp(c.fov, (portrait ? 74 : 56) + speed * 17, 2.5, dt); c.back = damp(c.back, (portrait ? 3.9 : 3.35) - speed * 0.35 + t.slide * 0.4, 3, dt);
+    c.fov = damp(c.fov, (portrait ? 74 : 56) + speed * 17 + (t.boost ?? 0) * 9, t.boost ? 5 : 2.5, dt); this.post.rush = damp(this.post.rush, t.boost ?? 0, 6, dt); c.back = damp(c.back, (portrait ? 3.6 : 2.75) - speed * 0.3 + t.slide * 0.4 + (t.boost ?? 0) * 0.05, 3, dt);
     this.shake = damp(this.shake, 0, 5, dt);
     const at = tr.point(t.s, c.d, new THREE.Vector3()), dir = new THREE.Vector3(Math.sin(c.h), 0, -Math.cos(c.h)), right = new THREE.Vector3(Math.cos(c.h), 0, Math.sin(c.h));
-    const cam = this.camera, buzz = (speed * speed * 0.006 + this.shake * 0.1), n = time.value;
+    const cam = this.camera, buzz = (speed * speed * 0.006 + this.shake * 0.1 + (t.boost ?? 0) * 0.012), n = time.value;
     // The rider sits a little to the outside of the frame so the road ahead stays visible.
-    c.aside = damp(c.aside, portrait ? 0 : aside, 1.6, dt); const off = -0.62 * (portrait ? 0.35 : 1), slip = c.aside;
+    c.aside = damp(c.aside, portrait ? 0 : aside, 1.6, dt); const off = -1.12 * (portrait ? 0.3 : 1), slip = c.aside;
     cam.position.copy(at).addScaledVector(dir, -c.back).addScaledVector(right, -off * 0.62 - slip);
-    cam.position.y += 1.42 + f.grade * c.back + Math.sin(n * 53) * buzz * 0.5; cam.position.x += Math.sin(n * 47) * buzz * 0.4;
+    cam.position.y += 1.34 + f.grade * c.back + Math.sin(n * 53) * buzz * 0.5; cam.position.x += Math.sin(n * 47) * buzz * 0.4;
     const look = at.addScaledVector(dir, 12).addScaledVector(right, -off * 1.3 - slip); look.y += 1.02 - f.grade * 9.5 + Math.sin(n * 61) * buzz;
     cam.up.set(0, 1, 0); cam.lookAt(look); cam.rotateZ(c.roll); this.lens(c.fov);
   }
@@ -148,7 +158,9 @@ export class Stage {
     time.value += dt; if (adapt) this.adapt(dt);
     this.cars?.update(raceTime, focusS); this.smoke.update(dt);
     const cam = this.camera; cam.updateMatrixWorld();
-    this.sky.mesh.position.copy(cam.position); this.ocean.position.set(cam.position.x, 0, cam.position.z);
+    this.sky?.mesh.position.copy(cam.position); this.ocean?.position.set(cam.position.x, 0, cam.position.z); this.weather?.follow(cam.position);
+    // The three street lamps nearest to the rider really light things up.
+    if (this.bulbs.length) { const l = this.world.lamps, gap = l[1].s - l[0].s, first = Math.floor((focusS - l[0].s) / gap); this.bulbs.forEach((b, i) => { const q = l[Math.max(0, Math.min(l.length - 1, first + i))]; b.position.copy(q.at); b.intensity = 150 * smoothstep(gap * 1.9, gap * 0.75, Math.abs(q.s - focusS - gap * 0.45)); }); }
     const reach = Q[this.quality].reach, grass = this.world.group.getObjectByName('grass');
     if (grass) for (const o of grass.children) { const b = (o as THREE.InstancedMesh).boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < reach; }
     // Shadow window follows the view, snapped to whole texels so edges do not crawl.
@@ -158,4 +170,12 @@ export class Stage {
     this.sun.target.position.copy(f); this.sun.position.copy(f).addScaledVector(SUN, 130); this.sun.target.updateMatrixWorld();
     this.post.render(this.scene, cam, dt, time.value, this.fade);
   }
+}
+
+/** Frees everything a map put on the graphics card. */
+function discard(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.geometry) return; m.geometry.dispose(); (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
+    for (const x of Array.isArray(m.material) ? m.material : [m.material]) { for (const t of (x.userData.own as THREE.Texture[] | undefined) ?? []) t.dispose(); x.dispose(); }
+  });
 }

@@ -18,7 +18,7 @@ const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
 /** Look down the road, pick a line, slide when too fast for the corner. */
 export function driveRival(r: Rider, skill: number, track: Track, traffic: Traffic, t: number, out: Input): Input {
   const corner = track.frame(r.s + 12 + r.v * 0.55, f).curve;
-  let want = clamp(corner * 260, -1, 1) * 1.7 + 1.1;
+  let want = clamp(corner * 260, -1, 1) * 1.7 + (track.lane > 0 ? 1.1 : -1.1);
 
   // Stay out of the way of cars.
   for (const c of traffic.cars) {
@@ -46,6 +46,8 @@ export function driveRival(r: Rider, skill: number, track: Track, traffic: Traff
   out.slide = r.v > limit + 0.6;
   const load = Math.abs(curveHere) * r.v * r.v;
   out.tuck = !out.slide && load < TUNE.gripTuck * (0.4 + 0.45 * skill) && r.v < 17 + 19 * skill;
+  // Nitro goes on the straights, and better riders dare to use it more often.
+  out.nitro = !out.slide && load < 5 && limit > r.v + (r.burning ? 3 : 9) && (r.burning || r.nitro > 1.02 - 0.4 * skill);
   return out;
 }
 

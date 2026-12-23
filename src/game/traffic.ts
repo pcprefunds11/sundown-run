@@ -1,9 +1,14 @@
-import { LANE, type Track } from '../core/track';
+import type { VehicleKind } from '../core/courses';
+import type { Track } from '../core/track';
 import { rng } from '../core/math';
 import type { Rider } from './physics';
 
-export interface Car { s0: number; speed: number; d: number; kind: number; color: number }
-export const CAR_HALF = { s: 2.45, d: 0.95 };
+/** Half length and half width in metres. */
+export const SIZE: Record<VehicleKind, { s: number; d: number }> = {
+  estate: { s: 2.45, d: 0.95 }, pickup: { s: 2.45, d: 0.95 }, van: { s: 2.45, d: 0.95 }, taxi: { s: 2.45, d: 0.95 }, jeep: { s: 2.3, d: 0.95 },
+  kei: { s: 1.75, d: 0.8 }, cng: { s: 1.35, d: 0.72 }, bus: { s: 4.6, d: 1.15 }, truck: { s: 3.7, d: 1.12 },
+};
+export interface Car { s0: number; speed: number; d: number; kind: VehicleKind; color: number }
 
 /**
  * Cars are a pure function of race time, so every player sees identical traffic
@@ -12,18 +17,18 @@ export const CAR_HALF = { s: 2.45, d: 0.95 };
 export class Traffic {
   readonly cars: Car[] = [];
   constructor(track: Track, seed: number) {
-    const r = rng(seed * 7919 + track.course.seed);
-    const pick = () => ({ kind: Math.floor(r() * 3), color: Math.floor(r() * 6) });
+    const r = rng(seed * 7919 + track.course.seed), T = track.course.theme, lane = track.lane;
+    const pick = () => ({ kind: T.vehicles[Math.floor(r() * T.vehicles.length)], color: Math.floor(r() * T.paints.length) });
     for (let s = 170 + r() * 60; s < track.length * 0.72; s += 150 + r() * 130)
-      this.cars.push({ s0: s, speed: 11.5, d: LANE, ...pick() });
+      this.cars.push({ s0: s, speed: 11.5, d: lane, ...pick() });
     for (let s = 330 + r() * 90; s < track.length + 900; s += 190 + r() * 170)
-      this.cars.push({ s0: s, speed: -12.5, d: -LANE, ...pick() });
+      this.cars.push({ s0: s, speed: -12.5, d: -lane, ...pick() });
   }
   at(c: Car, t: number) { return c.s0 + c.speed * Math.max(0, t); }
 
   hits(r: Rider, t: number) {
     for (const c of this.cars) {
-      if (Math.abs(this.at(c, t) - r.s) < CAR_HALF.s + 0.45 && Math.abs(c.d - r.d) < CAR_HALF.d + 0.28) return c;
+      if (Math.abs(this.at(c, t) - r.s) < SIZE[c.kind].s + 0.45 && Math.abs(c.d - r.d) < SIZE[c.kind].d + 0.28) return c;
     }
     return null;
   }

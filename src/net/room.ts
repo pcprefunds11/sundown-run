@@ -1,6 +1,6 @@
 import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
 import type { CourseId } from '../core/courses';
-import { MAX_RIDERS, PROTOCOL, SEND_HZ, cleanLook, cleanName, newCode, readPose, type Finish, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
+import { MAX_RIDERS, PROTOCOL, SEND_HZ, cleanCourse, cleanLook, cleanName, newCode, readPose, type Finish, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
 
 const PREFIX = `sundown-run-v${PROTOCOL}-`;
 const OPEN_ROOMS = 6;
@@ -120,10 +120,10 @@ export class Room {
           const m = raw as ToGuest; if (!m || typeof m !== 'object') return;
           if (m.k === 'no') end(m.why);
           else if (m.k === 'room') {
-            this.me = m.you; this.state = { ...m.room, players: m.room.players.slice(0, MAX_RIDERS).map((q) => ({ id: String(q.id), name: cleanName(q.name), look: cleanLook(q.look) })) };
+            this.me = m.you; this.state = { ...m.room, course: cleanCourse(m.room.course), players: m.room.players.slice(0, MAX_RIDERS).map((q) => ({ id: String(q.id), name: cleanName(q.name), look: cleanLook(q.look) })) };
             if (!settled) { this.timer = window.setInterval(() => c.open && c.send({ k: 'ping', at: performance.now() } satisfies ToHost), 2000); c.send({ k: 'ping', at: performance.now() } satisfies ToHost); }
             end('ok'); queueMicrotask(() => this.ev.room(this.state));
-          } else if (m.k === 'go') this.ev.go({ course: m.course === 'canyon' ? 'canyon' : 'coast', seed: Number(m.seed) | 0, grid: m.grid.map(String), inMs: Math.max(500, Number(m.inMs) - this.lag / 2) });
+          } else if (m.k === 'go') this.ev.go({ course: cleanCourse(m.course), seed: Number(m.seed) | 0, grid: m.grid.map(String), inMs: Math.max(500, Number(m.inMs) - this.lag / 2) });
           else if (m.k === 'poses') { for (const [k, v] of Object.entries(m.all)) { const q = readPose(v); if (q && k !== this.me) this.ev.pose(k, q); } }
           else if (m.k === 'done') this.ev.done(m.f);
           else if (m.k === 'pong') this.lag = this.lag * 0.7 + (performance.now() - m.at) * 0.3;

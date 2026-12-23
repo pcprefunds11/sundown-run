@@ -1,10 +1,23 @@
 import * as THREE from 'three';
+import type { Course } from '../core/courses';
 
-/** The sun never moves; courses are turned to face it or have it behind them. */
+type XYZ = { x: number; y: number; z: number };
+/** Direction to the sun (or moon) on the current map. */
 export const SUN = new THREE.Vector3(0.3, 0.255, -1).normalize();
-export const SUN_COLOR = new THREE.Color(1.0, 0.76, 0.5);
-const v = (n: number) => n.toFixed(5);
-export const GLSL_SUN = `const vec3 SUN = vec3(${v(SUN.x)}, ${v(SUN.y)}, ${v(SUN.z)});`;
+// Plain objects on purpose: three.js copies its own vector types per material, but shares these.
+const plain = (x: number, y: number, z: number): { value: XYZ } => ({ value: { x, y, z } });
+/** Light values shared by every shader. */
+export const LIGHT = { SUN: plain(0, 1, 0), GLOW: plain(1, 0.7, 0.4), MIST: plain(0, 0.1, 0), AMB: plain(0.4, 0.46, 0.58) };
+export const GLSL_SUN = 'uniform vec3 SUN;';
+
+export function setLight(c: Course) {
+  const l = c.theme.light, az = c.heading + (l.az * Math.PI) / 180, el = (l.el * Math.PI) / 180, g = c.theme.sky.glow, k = c.theme.haze.glow, m = c.theme.haze.mist;
+  SUN.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+  Object.assign(LIGHT.SUN.value, { x: SUN.x, y: SUN.y, z: SUN.z });
+  Object.assign(LIGHT.GLOW.value, { x: g[0] * 1.25 * k, y: g[1] * 1.14 * k, z: g[2] * 1.1 * k });
+  const { mid, low } = c.theme.sky, q = l.ambient * 0.95; Object.assign(LIGHT.AMB.value, { x: (mid[0] + low[0]) * q, y: (mid[1] + low[1]) * q, z: (mid[2] + low[2]) * q });
+  Object.assign(LIGHT.MIST.value, m ? { x: m.top, y: 1 / m.soft, z: m.amount } : { x: 0, y: 0.1, z: 0 });
+}
 
 export const GLSL_NOISE = /* glsl */ `
 float hash21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
@@ -15,14 +28,19 @@ float fbm(vec2 p){ float s=0.,a=.5; for(int i=0;i<6;i++){ s+=a*vnoise(p); p=mat2
 
 /** Haze that glows towards the sun. Shared by every material, including the custom ones. */
 export const GLSL_HAZE = /* glsl */ `
-${GLSL_SUN}
+uniform vec3 SUN, GLOW, MIST;
 vec3 applyHaze(vec3 col, vec3 ray, vec3 fogCol, float density){
   float L = length(ray); vec3 dir = ray / max(L, 1e-4);
   float s = max(dot(dir, SUN), 0.0);
-  float f = 1.0 - exp(-L * density);
-  float near = 1.0 - exp(-L * density * 2.6);
-  vec3 glow = vec3(1.25, .82, .46) * (pow(s, 6.0) * .42 + pow(s, 40.0) * .6);
-  return mix(col, fogCol, f) + glow * near;
+  float thick = L * density;
+  // Low cloud: thickness falls off with height, summed along the line of sight.
+  float b = MIST.y, h = (cameraPosition.y - MIST.x) * b, r = ray.y * b;
+  float mist = MIST.z * L * exp(clamp(-h, -9., 3.)) * (abs(r) > .002 ? min((1. - exp(clamp(-r, -9., 6.))) / r, 40.) : 1.);
+  float f = 1.0 - exp(-thick), m = 1. - exp(-mist);
+  float near = 1.0 - exp(-thick * 2.6);
+  vec3 glow = GLOW * (pow(s, 6.0) * .42 + pow(s, 40.0) * .6);
+  col = mix(col, fogCol, f) + glow * near;
+  return mix(col, fogCol * 1.25 + glow * .5, m);
 }`;
 
 export function installHaze() {
@@ -31,6 +49,7 @@ export function installHaze() {
   C.fog_vertex = '#ifdef USE_FOG\nvRay = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;\n#endif';
   C.fog_pars_fragment = `#ifdef USE_FOG\nvarying vec3 vRay;\nuniform vec3 fogColor;\nuniform float fogDensity;\n${GLSL_HAZE}\n#endif`;
   C.fog_fragment = '#ifdef USE_FOG\ngl_FragColor.rgb = applyHaze(gl_FragColor.rgb, vRay, fogColor, fogDensity);\n#endif';
+  for (const s of Object.values(THREE.ShaderLib)) if (s.uniforms.fogColor) for (const [k, u] of Object.entries(LIGHT)) s.uniforms[k] = u;
 }
 
 /** Adds shader snippets to a stock material. */

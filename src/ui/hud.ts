@@ -1,12 +1,12 @@
-import { MPH, type Rider } from '../game/physics';
+import { MPH, TUNE, type Rider } from '../game/physics';
 import type { Scoring } from '../game/scoring';
 import type { Track } from '../core/track';
 import type { Traffic } from '../game/traffic';
 import { $, secs } from './dom';
 
 export class Hud {
-  private g = $<HTMLCanvasElement>('map').getContext('2d')!; private last: Record<string, string> = {}; private bigTimer = 0;
-  show(on: boolean) { $('hud').hidden = !on; }
+  private g = $<HTMLCanvasElement>('map').getContext('2d')!; private last: Record<string, string> = {}; private bigTimer = 0; private fuel = -1; private mode = '';
+  show(on: boolean) { $('hud').hidden = !on; if (!on) { $('lines').classList.remove('on'); this.mode = ''; } }
   private text(id: string, s: string) { if (this.last[id] !== s) { this.last[id] = s; $(id).textContent = s; } }
   best(t: number | undefined) { this.text('best', t ? `best ${secs(t)}` : ''); }
   place(s: string) { this.text('place', s); }
@@ -14,9 +14,12 @@ export class Hud {
 
   update(r: Rider, sc: Scoring, t: number) {
     this.text('time', secs(Math.max(0, t))); this.text('mph', String(Math.round(r.v * MPH)));
-    this.text('points', Math.round(sc.points).toLocaleString('en-US'));
+    this.text('score', Math.round(sc.points).toLocaleString('en-US')); this.text('times', sc.times > 1 ? `×${sc.times}` : '');
+    const fuel = Math.round(r.nitro * 100), mode = r.burning ? 'burn' : r.nitro >= 0.995 ? 'full' : r.nitro >= TUNE.boostMin ? 'some' : 'low';
+    if (fuel !== this.fuel) { this.fuel = fuel; $('fuel').style.transform = `scaleX(${fuel / 100})`; $('t-nitro').style.setProperty('--n', fuel + '%'); }
+    if (mode !== this.mode) { this.mode = mode; $('tank').className = $('t-nitro').dataset.mode = mode; this.text('tank-text', mode === 'full' ? 'Nitro full' : mode === 'low' ? 'Nitro refilling' : 'Nitro'); $('lines').classList.toggle('on', mode === 'burn'); }
     const live = sc.slideFeet > 12, on = live || sc.noteAge < 1.6;
-    if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text} +${sc.note.points}`);
+    if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text} +${sc.note.points}${sc.note.times > 1 ? `  ×${sc.note.times}` : ''}`);
     $('note').classList.toggle('on', on);
   }
 

@@ -38,19 +38,19 @@ export class Post {
       float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
       void main(){ vec2 d=(sun-vUv)*.72/20.; vec2 p=vUv+d*ign(gl_FragCoord.xy); float s=0.,w=1.; for(int i=0;i<20;i++){ s+=texture2D(map,p).a*w; w*=.95; p+=d; }
         gl_FragColor=vec4(vec3(s/20.*amount),1.); }`, { map: { value: null }, sun: { value: new THREE.Vector2() }, amount: { value: 0 } });
-    this.final = mat(`varying vec2 vUv; uniform sampler2D map, depth, bloom, rays; uniform mat4 inv, prev; uniform float shutter, time, fade, aspect;
+    this.final = mat(`varying vec2 vUv; uniform sampler2D map, depth, bloom, rays; uniform mat4 inv, prev; uniform float shutter, time, fade, aspect, exposure, rush; uniform vec3 rayC;
       float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
       vec3 aces(vec3 x){ x*=.62; return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
       void main(){
         vec4 here=texture2D(map,vUv); float z=texture2D(depth,vUv).r;
         vec4 w=inv*vec4(vec3(vUv,z)*2.-1.,1.); w/=w.w; vec4 q=prev*vec4(w.xyz,1.);
-        vec2 vel=(vUv-(q.xy/q.w*.5+.5))*shutter; float l=length(vel*vec2(aspect,1.)); vel*=min(1.,.085/max(l,1e-5));
+        vec2 vel=(vUv-(q.xy/q.w*.5+.5))*shutter; vel+=(vUv-vec2(.5,.52))*rush*smoothstep(.12,.75,length((vUv-vec2(.5,.52))*vec2(min(aspect,1.5),1.))); float l=length(vel*vec2(aspect,1.)); vel*=min(1.,.085/max(l,1e-5));
         vec3 sum=vec3(0.); float n=0.; float j=ign(gl_FragCoord.xy)-.5;
         for(int i=0;i<STEPS;i++){ float t=(float(i)+.5+j)/float(STEPS)-.5; vec4 s=texture2D(map,vUv+vel*t); float k=s.a+.001; sum+=min(s.rgb,vec3(24.))*k; n+=k; }
         vec3 c=mix(here.rgb, sum/n, here.a);
-        c+=texture2D(bloom,vUv).rgb*.13+texture2D(rays,vUv).rgb*vec3(1.,.74,.46);
+        c+=texture2D(bloom,vUv).rgb*.13+texture2D(rays,vUv).rgb*rayC;
         vec2 v=(vUv-.5)*vec2(min(aspect,1.4),1.); c*=1.-dot(v,v)*.62;
-        c=aces(c*1.02);
+        c=aces(c*1.02*exposure);
         float g=dot(c,vec3(.2126,.7152,.0722)); c=mix(vec3(g),c,1.1);
         c=mix(c*vec3(.95,.99,1.07), c*vec3(1.035,1.,.95), smoothstep(.05,.6,g));
         c=mix(c*12.92, 1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055, step(.0031308,c));
@@ -58,10 +58,15 @@ export class Post {
         gl_FragColor=vec4(c*fade,1.);
       }`.replace(/STEPS/g, String(opt.blurSteps)), {
       map: { value: null }, depth: { value: null }, bloom: { value: null }, rays: { value: null }, inv: { value: new THREE.Matrix4() }, prev: { value: this.prevVP },
-      shutter: { value: 0 }, time: { value: 0 }, fade: { value: 1 }, aspect: { value: 1 },
+      shutter: { value: 0 }, time: { value: 0 }, fade: { value: 1 }, aspect: { value: 1 }, exposure: { value: 1 }, rush: { value: 0 }, rayC: { value: new THREE.Vector3(1, 0.74, 0.46) },
     });
     this.quad.frustumCulled = false; this.world.add(this.quad);
   }
+
+  /** Brightness and sun colour of the current map. */
+  setLook(exposure: number, glow: readonly number[], rays: number) { const u = this.final.uniforms; u.exposure.value = exposure; u.rayC.value.set(glow[0], glow[1], glow[2]); this.rayK = rays; }
+  /** Speed rush at the edges while nitro burns, 0 to 1. */
+  rush = 0; private rayK = 1;
 
   resize(w: number, h: number) {
     this.scene.setSize(w, h);
@@ -87,14 +92,14 @@ export class Post {
     const sun = new THREE.Vector3().copy(SUN).multiplyScalar(1000).add(camera.position).project(camera);
     const facing = SUN.dot(camera.getWorldDirection(new THREE.Vector3()));
     this.ray.uniforms.map.value = this.levels[0].texture; this.ray.uniforms.sun.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5);
-    this.ray.uniforms.amount.value = this.opt.rays && facing > 0.2 ? Math.min(1, (facing - 0.2) * 1.6) * 0.42 : 0;
+    this.ray.uniforms.amount.value = this.opt.rays && facing > 0.2 ? Math.min(1, (facing - 0.2) * 1.6) * 0.42 * this.rayK : 0;
     this.pass(this.ray, this.rays);
     for (let i = 1; i < this.levels.length; i++) { const f = this.levels[i - 1]; this.down.uniforms.map.value = f.texture; this.down.uniforms.px.value.set(1 / f.width, 1 / f.height); this.pass(this.down, this.levels[i]); }
     for (let i = this.levels.length - 1; i > 0; i--) { const f = this.levels[i]; this.up.uniforms.map.value = f.texture; this.up.uniforms.px.value.set(0.7 / f.width, 0.7 / f.height); this.pass(this.up, this.levels[i - 1]); }
 
     const u = this.final.uniforms;
     u.map.value = src; u.depth.value = depth; u.bloom.value = this.levels[0].texture; u.rays.value = this.rays.texture;
-    u.inv.value.copy(this.vp).invert(); u.shutter.value = dt > 0 ? Math.min(1.4, 0.0155 / dt) : 0; u.time.value = time; u.fade.value = fade; u.aspect.value = this.scene.width / this.scene.height;
+    u.inv.value.copy(this.vp).invert(); u.shutter.value = dt > 0 ? Math.min(1.4, 0.0155 / dt) : 0; u.time.value = time; u.fade.value = fade; u.rush.value = this.rush * 0.07; u.aspect.value = this.scene.width / this.scene.height;
     this.pass(this.final, null);
     r.autoClear = true;
     this.prevVP.copy(this.vp);

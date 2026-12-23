@@ -18,6 +18,8 @@ export class Track {
   readonly course: Course;
   readonly length: number;
   readonly end: number;
+  /** Your own lane: right of centre, or left where people drive on the left. */
+  readonly lane: number;
   readonly n: number;
   readonly x: Float64Array; readonly y: Float64Array; readonly z: Float64Array;
   readonly heading: Float64Array; readonly curve: Float64Array; readonly grade: Float64Array;
@@ -25,7 +27,7 @@ export class Track {
   constructor(id: CourseId) {
     const c = (this.course = COURSES[id]);
     const total = (l: Segment[]) => l.reduce((a, g) => a + g.len, 0);
-    this.length = total(c.race);
+    this.length = total(c.race); this.lane = c.theme.leftHand ? -LANE : LANE;
     this.end = this.length + total(c.runout);
     const n = (this.n = LEAD_IN + this.end + 1);
     let curve = new Float64Array(n), grade = new Float64Array(n).fill(c.race[0].grade * 0.6);

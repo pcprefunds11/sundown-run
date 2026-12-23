@@ -4,10 +4,11 @@ import { NO_INPUT, crashRider, newRider, stepRider, MPH, type Input } from '../s
 import { Traffic } from '../src/game/traffic';
 import { RIVALS, driveRival } from '../src/game/rivals';
 import { Scoring } from '../src/game/scoring';
-import type { CourseId } from '../src/core/courses';
+import { COURSES, COURSE_LIST, isCourse, type CourseId } from '../src/core/courses';
+import { MEDALS, better, medalFor, medalTimes } from '../src/game/medals';
 
 const DT = 1 / 120;
-const ids: CourseId[] = ['coast', 'canyon'];
+const ids = COURSE_LIST.map((c) => c.id);
 const tracks = Object.fromEntries(ids.map((i) => [i, new Track(i)])) as Record<CourseId, Track>;
 
 function ride(id: CourseId, skill: number, seed: number) {
@@ -87,4 +88,44 @@ describe('riding', () => {
     expect(score(false)).toBeGreaterThan(50);
     expect(score(true)).toBe(0);
   });
+});
+
+describe('nitro', () => {
+  const track = tracks.coast;
+  const go = (secs: number, r = newRider(), nitro = true) => { for (let t = 0; t < secs; t += DT) stepRider(r, { ...NO_INPUT, nitro }, track, DT); return r; };
+  it('pushes you faster while it lasts, then runs dry', () => {
+    const a = newRider(), b = newRider(); a.v = b.v = 20; a.nitro = 1; go(1.5, a); go(1.5, b, false);
+    expect(a.v).toBeGreaterThan(b.v + 4);
+    go(2, a); expect(a.nitro).toBeLessThan(0.1);
+  });
+  it('fills up again by itself while riding', () => {
+    const r = newRider(); r.nitro = 0; r.v = 15; go(8, r, false); const part = r.nitro; go(14, r, false);
+    expect(part).toBeGreaterThan(0.3); expect(part).toBeLessThan(0.6); expect(r.nitro).toBe(1);
+  });
+  it('needs a small reserve to light, and does not burn in a slide', () => {
+    const r = newRider(); r.v = 20; r.nitro = 0.1; stepRider(r, { ...NO_INPUT, nitro: true }, track, DT); expect(r.burning).toBe(false);
+    r.nitro = 1; stepRider(r, { ...NO_INPUT, nitro: true, slide: true }, track, DT); expect(r.burning).toBe(false);
+  });
+  it('goes out in a crash', () => { const r = newRider(); r.v = 20; r.nitro = 1; go(0.3, r); expect(r.burning).toBe(true); crashRider(r); expect(r.boost).toBe(0); });
+});
+
+describe('combos and medals', () => {
+  const quiet = new Traffic(tracks.coast, 1); quiet.cars.length = 0;
+  it('multiplies tricks in a row, and starts again after a pause or a crash', () => {
+    const r = newRider(), sc = new Scoring(); r.nitro = 0;
+    for (let i = 0; i < 3; i++) sc.award(r, 'x', 100, 0.1);
+    expect(sc.points).toBe(600); expect(sc.times).toBe(3); expect(r.nitro).toBeCloseTo(0.3);
+    for (let t = 0; t < 7.1; t += DT) sc.step(r, quiet, t, DT); expect(sc.times).toBe(1);
+    sc.award(r, 'x', 100, 0); sc.award(r, 'x', 100, 0); crashRider(r); sc.step(r, quiet, 0, DT); expect(sc.times).toBe(1);
+  });
+  it.each(ids)('%s has fair medal times', (id) => {
+    const [gold, silver, bronze] = medalTimes(tracks[id]);
+    expect(gold).toBeGreaterThan(35); expect(silver).toBeGreaterThan(gold); expect(bronze).toBeGreaterThan(silver); expect(bronze).toBeLessThan(120);
+    expect(medalFor(tracks[id], gold)).toBe('gold'); expect(medalFor(tracks[id], bronze + 1)).toBeNull();
+  });
+  it('keeps the better medal', () => { expect(better(null, 'bronze')).toBe('bronze'); expect(better('gold', 'silver')).toBe('gold'); expect(MEDALS).toHaveLength(3); });
+});
+
+describe('maps', () => {
+  it('has twelve, all filed under their own name', () => { expect(ids).toHaveLength(12); for (const c of COURSE_LIST) { expect(COURSES[c.id]).toBe(c); expect(isCourse(c.id)).toBe(true); } for (const bad of ['x', '__proto__', 'toString', 4, null]) expect(isCourse(bad)).toBe(false); });
 });

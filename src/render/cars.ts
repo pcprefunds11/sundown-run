@@ -2,16 +2,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Track } from '../core/track';
-import type { Traffic } from '../game/traffic';
+import type { VehicleKind } from '../core/courses';
+import { SIZE, type Traffic } from '../game/traffic';
 
 interface Shape { roofFrom: number; roofTo: number; screen: number; tail: number; roof: number; bed?: boolean; rack?: boolean }
 // z runs from nose (-) to tail (+), metres.
-const KINDS: Shape[] = [
-  { roofFrom: -0.35, roofTo: 2.0, screen: 0.72, tail: 0.28, roof: 1.45, rack: true }, // estate
-  { roofFrom: -0.35, roofTo: 0.72, screen: 0.62, tail: 0.1, roof: 1.62, bed: true }, // pickup
-  { roofFrom: -1.2, roofTo: 2.05, screen: 0.6, tail: 0.14, roof: 1.92, rack: true }, // van
-];
-const COLOURS = ['#6d5a48', '#8f2f22', '#3d5a63', '#b9ae98', '#2c3034', '#7b7f45'];
+const SHAPES: Partial<Record<VehicleKind, Shape>> = {
+  estate: { roofFrom: -0.35, roofTo: 2.0, screen: 0.72, tail: 0.28, roof: 1.45, rack: true }, taxi: { roofFrom: -0.35, roofTo: 1.15, screen: 0.72, tail: 0.5, roof: 1.42 },
+  pickup: { roofFrom: -0.35, roofTo: 0.72, screen: 0.62, tail: 0.1, roof: 1.62, bed: true }, van: { roofFrom: -1.2, roofTo: 2.05, screen: 0.6, tail: 0.14, roof: 1.92, rack: true },
+};
 
 const HW = 0.88, BELT = 0.93, FLOOR = 0.3;
 
@@ -74,25 +73,58 @@ function build(k: Shape) {
   return { paint: join(paint), glass: join(glass), dark: join(dark), chrome: join(chrome), red: join(red), lamp: join(lamp) };
 }
 
+/** Boxier vehicles: buses, trucks, three-wheelers, hill jeeps, small vans. */
+function boxy(kind: VehicleKind) {
+  const out: Record<Part, THREE.BufferGeometry[]> = { paint: [], glass: [], dark: [], chrome: [], red: [], lamp: [], pale: [] }, L = SIZE[kind].s, W = SIZE[kind].d - 0.05;
+  const box = (to: Part, w: number, h: number, d: number, x: number, y: number, z: number, r = 0.05) => out[to].push((r ? new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)) : new THREE.BoxGeometry(w, h, d)).translate(x, y, z));
+  const wheel = (x: number, z: number, r: number) => { out.dark.push(new THREE.CylinderGeometry(r, r, 0.2, 18).rotateZ(Math.PI / 2).translate(x, r, z)); out.chrome.push(new THREE.CylinderGeometry(r * 0.5, r * 0.55, 0.03, 12).rotateZ(Math.PI / 2).translate(x + Math.sign(x) * 0.1, r, z)); };
+  if (kind === 'bus') {
+    box('paint', W * 2, 1.15, L * 2, 0, 0.98, 0, 0.12); box('pale', W * 2 - 0.02, 0.95, L * 2 - 0.05, 0, 2.02, 0, 0.1); box('paint', W * 2 - 0.05, 0.32, L * 2 - 0.1, 0, 2.62, 0, 0.14); box('chrome', W * 2 + 0.03, 0.05, L * 2 - 0.2, 0, 1.52, 0, 0);
+    for (let i = 0; i < 7; i++) for (const x of [-1, 1]) box('glass', 0.03, 0.66, 1.02, x * (W - 0.005), 2.02, -L + 1.25 + i * 1.18, 0); box('glass', W * 2 - 0.3, 0.88, 0.04, 0, 1.98, -L, 0); box('glass', W * 2 - 0.5, 0.6, 0.04, 0, 2.05, L, 0);
+    box('dark', W * 1.5, 0.3, 1.9, 0, 2.93, 0.5, 0.08); for (const x of [-1, 1]) { box('red', 0.2, 0.3, 0.05, x * (W - 0.18), 0.95, L, 0); box('lamp', 0.28, 0.2, 0.05, x * (W - 0.25), 0.85, -L, 0); wheel(x * (W - 0.1), -L + 1.7, 0.46); wheel(x * (W - 0.1), L - 1.8, 0.46); } box('dark', W * 2 + 0.05, 0.22, 0.12, 0, 0.5, L + 0.03); box('lamp', 0.9, 0.26, 0.03, 0, 2.62, -L + 0.03, 0);
+  } else if (kind === 'truck') {
+    box('paint', W * 1.9, 1.55, 1.9, 0, 1.5, -L + 1, 0.14); box('glass', W * 1.7, 0.7, 0.04, 0, 1.85, -L + 0.05, 0); for (const x of [-1, 1]) box('glass', 0.03, 0.55, 0.9, x * W * 0.955, 1.85, -L + 0.95, 0);
+    box('pale', W * 2, 1.75, L * 2 - 2.2, 0, 1.95, 1.05, 0.03); for (let i = 0; i < 6; i++) for (const x of [-1, 1]) box('paint', 0.05, 1.75, 0.1, x * W, 1.95, -L + 2.5 + i * 0.92, 0); for (const y of [1.15, 1.95, 2.75]) { box('paint', W * 2 + 0.06, 0.12, L * 2 - 2.15, 0, y, 1.05, 0); } box('dark', W * 1.7, 0.3, L * 2 - 0.5, 0, 0.75, 0.2, 0);
+    for (const x of [-1, 1]) { box('red', 0.2, 0.2, 0.05, x * (W - 0.2), 0.85, L - 0.1, 0); box('lamp', 0.24, 0.2, 0.05, x * (W - 0.28), 0.95, -L + 0.04, 0); wheel(x * (W - 0.14), -L + 1.1, 0.46); wheel(x * (W - 0.14), L - 1.3, 0.46); wheel(x * (W - 0.14), L - 2.35, 0.46); } box('chrome', W * 1.9, 0.18, 0.14, 0, 0.6, -L);
+  } else if (kind === 'cng') { // green three-wheeler with a canvas roof
+    box('paint', 1.26, 0.72, 1.55, 0, 0.72, 0.45, 0.14); box('paint', 0.92, 0.85, 0.3, 0, 0.78, -0.72, 0.12); box('dark', 1.3, 0.16, 2.05, 0, 1.7, 0.12, 0.08); box('dark', 1.24, 0.62, 0.08, 0, 1.36, 1.16, 0.03); box('glass', 0.98, 0.6, 0.03, 0, 1.38, -0.86, 0); box('dark', 1.05, 0.5, 0.35, 0, 0.98, 0.72, 0.1); box('glass', 0.62, 0.24, 0.03, 0, 1.42, 1.21, 0);
+    for (const x of [-1, 1]) { for (const z of [-0.8, 0.2, 1.1]) box('paint', 0.05, 0.68, 0.05, x * 0.6, 1.36, z, 0); box('paint', 0.04, 0.5, 0.75, x * 0.62, 1.1, 0.72, 0); box('red', 0.14, 0.12, 0.04, x * 0.48, 0.72, 1.24, 0); wheel(x * 0.55, 0.78, 0.25); } wheel(0.02, -0.85, 0.25); box('lamp', 0.2, 0.18, 0.08, 0, 0.9, -0.9, 0.05); box('dark', 0.7, 0.2, 0.05, 0, 0.45, 1.22);
+  } else if (kind === 'jeep') { // open hill jeep with a frame over the benches
+    box('paint', W * 1.8, 0.62, 1.5, 0, 0.93, -L + 0.8, 0.08); box('paint', W * 2, 0.7, L * 2 - 1.7, 0, 0.9, 0.85, 0.06); box('dark', W * 1.8, 0.05, L * 2 - 1.9, 0, 1.24, 0.9, 0); box('glass', W * 1.7, 0.5, 0.04, 0, 1.5, -L + 1.55, 0); box('chrome', W * 1.75, 0.05, 0.05, 0, 1.77, -L + 1.55, 0);
+    for (const x of [-1, 1]) { for (const z of [-0.75, 0.6, 2.1]) box('chrome', 0.05, 0.9, 0.05, x * W * 0.92, 1.65, z, 0); box('chrome', 0.05, 0.05, 2.95, x * W * 0.92, 2.1, 0.68, 0); box('red', 0.14, 0.16, 0.05, x * (W - 0.14), 0.85, L - 0.02, 0); box('lamp', 0.22, 0.22, 0.06, x * 0.5, 0.98, -L + 0.03, 0.05); wheel(x * (W - 0.05), -L + 0.85, 0.4); wheel(x * (W - 0.05), L - 0.95, 0.4); box('dark', 0.36, 0.2, 2.2, x * 0.55, 1.3, 1.0); } box('pale', W * 1.95, 0.06, 2.9, 0, 2.14, 0.7, 0.02); box('chrome', 1.6, 0.14, 0.1, 0, 0.55, -L - 0.02); wheel(0.05, L + 0.02, 0.34);
+  } else { // kei
+    box('paint', W * 2, 0.75, L * 2, 0, 0.72, 0, 0.1); box('paint', W * 1.9, 0.78, L * 2 - 0.45, 0, 1.4, 0.16, 0.14); box('glass', W * 1.72, 0.5, 0.04, 0, 1.42, -L + 0.37, 0); box('glass', W * 1.6, 0.44, 0.04, 0, 1.45, L - 0.06, 0); for (const x of [-1, 1]) { for (const z of [-0.75, 0.3, 1.15]) box('glass', 0.03, 0.46, 0.8, x * W * 0.953, 1.42, z, 0); box('red', 0.12, 0.34, 0.04, x * (W - 0.1), 0.95, L, 0); box('lamp', 0.2, 0.16, 0.05, x * (W - 0.2), 0.8, -L, 0.03); wheel(x * (W - 0.08), -L + 0.6, 0.27); wheel(x * (W - 0.08), L - 0.6, 0.27); } box('dark', W * 2 + 0.02, 0.16, L * 2 + 0.06, 0, 0.42, 0, 0.04);
+  }
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map((g) => (g.index ? g.toNonIndexed() : g)))! : null);
+  return Object.fromEntries(Object.entries(out).map(([k, l]) => [k, join(l)])) as Record<Part, THREE.BufferGeometry | null>;
+}
+type Part = 'paint' | 'glass' | 'dark' | 'chrome' | 'red' | 'lamp' | 'pale';
+const built = new Map<VehicleKind, Record<Part, THREE.BufferGeometry | null>>();
+function vehicle(k: VehicleKind) { let g = built.get(k); if (!g) { const sh = SHAPES[k]; g = sh ? { ...build(sh), pale: k === 'taxi' ? new THREE.BoxGeometry(0.42, 0.15, 0.2).translate(0, 1.56, 0.35) : null } : boxy(k); built.set(k, g); } return g; }
+
 export class Cars {
   readonly group = new THREE.Group();
-  private meshes: THREE.Group[] = [];
+  private meshes: THREE.Group[] = []; private mats: THREE.Material[] = [];
   private p = new THREE.Vector3(); private q = new THREE.Vector3();
   constructor(private track: Track, private traffic: Traffic) {
-    const geos = KINDS.map(build);
-    const glass = new THREE.MeshStandardMaterial({ color: '#0b0d0f', roughness: 0.08, metalness: 0.2, envMapIntensity: 1.3 });
-    const dark = new THREE.MeshStandardMaterial({ color: '#141312', roughness: 0.85 });
-    const chrome = new THREE.MeshStandardMaterial({ color: '#a7a39c', roughness: 0.28, metalness: 0.95 });
-    const red = new THREE.MeshStandardMaterial({ color: '#7a0f0a', roughness: 0.35, emissive: '#ff2410', emissiveIntensity: 0.8 });
-    const lamp = new THREE.MeshStandardMaterial({ color: '#d8d2c4', roughness: 0.3, emissive: '#ffe2b0', emissiveIntensity: 0.9 });
-    const paints = COLOURS.map((c) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.42, metalness: 0.15, clearcoat: 0.6, clearcoatRoughness: 0.22, side: THREE.DoubleSide }));
+    const T = track.course.theme, night = !!T.sky.night, own = <M extends THREE.Material>(m: M) => { this.mats.push(m); return m; };
+    const mats: Record<Exclude<Part, 'paint'>, THREE.Material> = {
+      glass: own(new THREE.MeshStandardMaterial({ color: '#0b0d0f', roughness: 0.08, metalness: 0.2, envMapIntensity: 1.3 })), dark: own(new THREE.MeshStandardMaterial({ color: '#141312', roughness: 0.85 })),
+      chrome: own(new THREE.MeshStandardMaterial({ color: '#a7a39c', roughness: 0.28, metalness: 0.95 })), red: own(new THREE.MeshStandardMaterial({ color: '#7a0f0a', roughness: 0.35, emissive: '#ff2410', emissiveIntensity: night ? 3.2 : 0.8 })),
+      lamp: own(new THREE.MeshStandardMaterial({ color: '#d8d2c4', roughness: 0.3, emissive: '#ffe2b0', emissiveIntensity: night ? 6 : 0.9 })), pale: own(new THREE.MeshStandardMaterial({ color: '#e6e0d0', roughness: 0.55, emissive: '#ffe9b8', emissiveIntensity: night ? 0.35 : 0 })),
+    };
+    const paints = T.paints.map((c) => own(new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.4, metalness: 0.15, clearcoat: 0.7, clearcoatRoughness: 0.2, side: THREE.DoubleSide })));
+    const beam = night ? own(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      vertexShader: 'varying vec2 vU; void main(){ vU=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 vU; void main(){ float y=vU.y, x=(vU.x-.5)*2.; float a=smoothstep(0.,.12,y)*pow(1.-y,1.6)*exp(-x*x*(7.-5.*y)); gl_FragColor=vec4(vec3(1.,.86,.62)*a*.8,1.); }' })) : null;
     for (const c of traffic.cars) {
-      const g = geos[c.kind], m = new THREE.Group();
-      const add = (geo: THREE.BufferGeometry, mat: THREE.Material, cast = false) => { const o = new THREE.Mesh(geo, mat); o.castShadow = cast; o.receiveShadow = cast; m.add(o); };
-      add(g.paint, paints[c.color], true); add(g.glass, glass); add(g.dark, dark, true); add(g.chrome, chrome); add(g.red, red); add(g.lamp, lamp);
+      const g = vehicle(c.kind), m = new THREE.Group();
+      const add = (geo: THREE.BufferGeometry | null, mat: THREE.Material, cast = false) => { if (!geo) return; const o = new THREE.Mesh(geo, mat); o.castShadow = cast; o.receiveShadow = cast; m.add(o); };
+      add(g.paint, paints[c.color], true); add(g.glass, mats.glass); add(g.dark, mats.dark, true); add(g.chrome, mats.chrome); add(g.red, mats.red); add(g.lamp, mats.lamp); add(g.pale, mats.pale, true);
+      if (beam) { const o = new THREE.Mesh(beamPlane, beam); o.position.set(0, 0.03, -SIZE[c.kind].s); m.add(o); }
       this.meshes.push(m); this.group.add(m);
     }
   }
+  dispose() { for (const m of this.mats) m.dispose(); }
   update(t: number, viewerS: number) {
     this.traffic.cars.forEach((c, i) => {
       const s = this.traffic.at(c, t), m = this.meshes[i];
@@ -106,3 +138,4 @@ export class Cars {
     });
   }
 }
+const beamPlane = new THREE.PlaneGeometry(7, 17).rotateX(-Math.PI / 2).translate(0, 0, -8.5);

@@ -12,10 +12,12 @@ export const TUNE = {
   pushBelow: 9, pushPower: 4.5,
   crashTime: 1.7, respawnSpeed: 9,
   startSpeed: 6,
+  // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
+  boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
 };
 
-export interface Input { steer: number; tuck: boolean; slide: boolean }
-export const NO_INPUT: Input = { steer: 0, tuck: false, slide: false };
+export interface Input { steer: number; tuck: boolean; slide: boolean; nitro: boolean }
+export const NO_INPUT: Input = { steer: 0, tuck: false, slide: false, nitro: false };
 
 export interface Rider {
   /** along, across, speed, angle to the road */
@@ -24,20 +26,22 @@ export interface Rider {
   /** sideways acceleration in m/s², + = right; drives lean */
   lat: number;
   push: number; offroad: boolean;
+  /** nitro left in the tank, 0 to 1, and how hard it is burning right now */
+  nitro: number; boost: number; burning: boolean;
   /** seconds left on the ground, 0 = riding */
   crash: number; crashes: number;
 }
 
 export const newRider = (d = 0, s = 0): Rider => ({
   s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
-  push: 0, offroad: false, crash: 0, crashes: 0,
+  push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0,
 });
 
 const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
 
 export function crashRider(r: Rider) {
   if (r.crash > 0) return;
-  r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0;
+  r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0; r.boost = 0; r.burning = false;
 }
 
 /** Advance one rider. Pure maths: the same code drives you and the rivals. */
@@ -77,10 +81,17 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
   r.psi -= r.psi * TUNE.settle * (1 - Math.abs(r.steer)) * dt;
   r.psi = clamp(r.psi, -0.55, 0.55);
 
+  // A small reserve is needed to light it, then it burns until released or empty.
+  r.burning = input.nitro && !sliding && !r.offroad && (r.burning ? r.nitro > 0 : r.nitro >= TUNE.boostMin);
+  r.boost = damp(r.boost, r.burning ? 1 : 0, r.burning ? 9 : 6, dt);
+  if (r.burning) r.nitro = Math.max(0, r.nitro - TUNE.boostBurn * dt);
+  else if (r.v > 8) r.nitro = Math.min(1, r.nitro + (TUNE.boostRefill + TUNE.boostSlideRefill * r.slide) * dt);
+
   const drag = lerp(TUNE.dragStand, TUNE.dragTuck, r.tuck) * (1 - 0.28 * clamp01(draft));
   let a = TUNE.gravity * f.grade - TUNE.roll - drag * r.v * r.v;
   a -= TUNE.carveScrub * Math.abs(r.lat) + TUNE.slideBrake * r.slide * clamp01(r.v / 12);
   if (r.offroad) a -= TUNE.offroadBrake * clamp01(r.v / 8);
+  a += TUNE.boostPower * r.boost;
   const pushing = !sliding && r.v < TUNE.pushBelow;
   if (pushing) a += TUNE.pushPower;
   r.push = damp(r.push, pushing ? 1 : 0, 8, dt);
