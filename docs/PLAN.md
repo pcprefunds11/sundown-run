@@ -1,0 +1,18 @@
+# Plan
+
+Reference: a browser downhill longboard game seen in a short screen recording. Sundown Run has its own name, code, art, courses and characters.
+
+## Done
+1. Road, physics, traffic, rivals and scoring, with tests
+2. Coast and canyon, rider with tuck, carve, slide, push, fall and finish poses, cars, motion blur
+3. Timer, map, speed, points and slide display; menus, results, saved best times
+4. Keyboard, touch and gamepad controls; generated sound
+5. Online rooms with code, invite link, public quick race, rematch
+6. Tests and publishing through GitHub Actions
+
+## Next, in suggested order
+1. Tune handling and graphics from play on real phones
+2. Global best times (needs a small database)
+3. A dedicated relay server, if direct connections fail for too many players
+4. More courses, boards and shirts
+5. Rider contact, chat or quick reactions

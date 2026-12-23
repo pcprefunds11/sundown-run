@@ -1,0 +1,94 @@
+import { ROAD_HALF, type Frame, type Track } from '../core/track';
+import { clamp, clamp01, damp, lerp } from '../core/math';
+
+/** All handling numbers live here so the feel can be tuned in one place. */
+export const TUNE = {
+  gravity: 32, roll: 0.25,
+  dragTuck: 0.00235, dragStand: 0.0046,
+  gripTuck: 7, gripCarve: 11.5, gripSlide: 16.5,
+  slideBrake: 7.5, carveScrub: 0.045,
+  roadAssist: 0.55, settle: 1.5,
+  offroadBrake: 7, offroadGrip: 0.6, edge: 2.4,
+  pushBelow: 9, pushPower: 4.5,
+  crashTime: 1.7, respawnSpeed: 9,
+  startSpeed: 6,
+};
+
+export interface Input { steer: number; tuck: boolean; slide: boolean }
+export const NO_INPUT: Input = { steer: 0, tuck: false, slide: false };
+
+export interface Rider {
+  /** along, across, speed, angle to the road */
+  s: number; d: number; v: number; psi: number;
+  steer: number; tuck: number; slide: number; slideDir: number;
+  /** sideways acceleration in m/s², + = right; drives lean */
+  lat: number;
+  push: number; offroad: boolean;
+  /** seconds left on the ground, 0 = riding */
+  crash: number; crashes: number;
+}
+
+export const newRider = (d = 0, s = 0): Rider => ({
+  s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
+  push: 0, offroad: false, crash: 0, crashes: 0,
+});
+
+const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
+
+export function crashRider(r: Rider) {
+  if (r.crash > 0) return;
+  r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0;
+}
+
+/** Advance one rider. Pure maths: the same code drives you and the rivals. */
+export function stepRider(r: Rider, input: Input, track: Track, dt: number, draft = 0) {
+  track.frame(r.s, f);
+  if (r.crash > 0) {
+    r.crash -= dt;
+    r.v = Math.max(0, r.v - 16 * dt);
+    r.s += r.v * dt;
+    r.d = damp(r.d, clamp(r.d, -ROAD_HALF, ROAD_HALF), 2, dt);
+    r.lat = 0;
+    if (r.crash <= 0) {
+      r.crash = 0; r.v = TUNE.respawnSpeed; r.psi = 0; r.steer = 0;
+      r.d = clamp(r.d, -ROAD_HALF + 1.2, ROAD_HALF - 1.2);
+    }
+    return;
+  }
+  r.steer = damp(r.steer, clamp(input.steer, -1, 1), 9, dt);
+  const sliding = input.slide && r.v > 7;
+  if (sliding && r.slide < 0.15) {
+    r.slideDir = Math.abs(input.steer) > 0.15 ? Math.sign(input.steer) : Math.sign(f.curve) || r.slideDir;
+  } else if (sliding && Math.abs(input.steer) > 0.5 && Math.sign(input.steer) !== r.slideDir) {
+    // Switching direction swings the board back through straight first.
+    r.slide = damp(r.slide, 0, 12, dt);
+  }
+  r.slide = damp(r.slide, sliding ? 1 : 0, sliding ? 8 : 6, dt);
+  r.tuck = damp(r.tuck, input.tuck && !sliding ? 1 : 0, 6, dt);
+  r.offroad = Math.abs(r.d) > ROAD_HALF;
+
+  const grip = lerp(lerp(TUNE.gripCarve, TUNE.gripTuck, r.tuck), TUNE.gripSlide, r.slide) * (r.offroad ? TUNE.offroadGrip : 1);
+  const v = Math.max(r.v, 7);
+  const roadYaw = f.curve * r.v * Math.cos(r.psi);
+  let yaw = (r.steer * grip) / v + roadYaw * TUNE.roadAssist;
+  yaw = clamp(yaw * v, -grip, grip) / v;
+  r.lat = yaw * r.v;
+  r.psi += (yaw - roadYaw) * dt;
+  r.psi -= r.psi * TUNE.settle * (1 - Math.abs(r.steer)) * dt;
+  r.psi = clamp(r.psi, -0.55, 0.55);
+
+  const drag = lerp(TUNE.dragStand, TUNE.dragTuck, r.tuck) * (1 - 0.28 * clamp01(draft));
+  let a = TUNE.gravity * f.grade - TUNE.roll - drag * r.v * r.v;
+  a -= TUNE.carveScrub * Math.abs(r.lat) + TUNE.slideBrake * r.slide * clamp01(r.v / 12);
+  if (r.offroad) a -= TUNE.offroadBrake * clamp01(r.v / 8);
+  const pushing = !sliding && r.v < TUNE.pushBelow;
+  if (pushing) a += TUNE.pushPower;
+  r.push = damp(r.push, pushing ? 1 : 0, 8, dt);
+  r.v = Math.max(0.5, r.v + a * dt);
+  r.d += r.v * Math.sin(r.psi) * dt;
+  r.s += (r.v * Math.cos(r.psi) * dt) / Math.max(0.4, 1 - f.curve * r.d);
+  if (Math.abs(r.d) > ROAD_HALF + TUNE.edge) crashRider(r);
+}
+
+export const MPH = 2.23694;
+export const FEET = 3.28084;

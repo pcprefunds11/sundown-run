@@ -1,0 +1,52 @@
+import { LANE, ROAD_HALF, type Frame, type Track } from '../core/track';
+import { clamp } from '../core/math';
+import type { Input, Rider } from './physics';
+import { TUNE } from './physics';
+import type { Traffic } from './traffic';
+
+export interface Rival { name: string; skill: number; shirt: string; accent: string; line: string }
+/** Beat one to unlock the next. */
+export const RIVALS: Rival[] = [
+  { name: 'Rafi', skill: 0.55, shirt: '#b5452c', accent: '#f4d9a0', line: 'Learned last summer' },
+  { name: 'Mika', skill: 0.7, shirt: '#2f6f73', accent: '#f2efe6', line: 'Never misses a tuck' },
+  { name: 'Juno', skill: 0.85, shirt: '#d9a13b', accent: '#2a2522', line: 'Rides this road daily' },
+  { name: 'Sol', skill: 1, shirt: '#26282e', accent: '#ff6a2b', line: 'Holds the hill record' },
+];
+
+const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
+
+/** Look down the road, pick a line, slide when too fast for the corner. */
+export function driveRival(r: Rider, skill: number, track: Track, traffic: Traffic, t: number, out: Input): Input {
+  const corner = track.frame(r.s + 12 + r.v * 0.55, f).curve;
+  let want = clamp(corner * 260, -1, 1) * 1.7 + 1.1;
+
+  // Stay out of the way of cars.
+  for (const c of traffic.cars) {
+    const gap = traffic.at(c, t) - r.s, closing = r.v - c.speed;
+    if (gap < -4 || closing <= 0 || gap > Math.max(20, closing * 1.5)) continue;
+    const side = c.d > 0 ? -1 : 1;
+    const clear = c.d + side * 1.95;
+    if (side < 0 ? want > clear : want < clear) want = clear;
+  }
+  want = clamp(want, -ROAD_HALF + 0.8, ROAD_HALF - 0.8);
+
+  // Fastest speed the bends ahead allow.
+  let limit = 99;
+  for (let a = 4; a < 75; a += 6) {
+    const k = Math.abs(track.frame(r.s + a, f).curve);
+    if (k < 0.002) continue;
+    const vCorner = Math.sqrt((TUNE.gripCarve * (0.66 + 0.27 * skill)) / k);
+    limit = Math.min(limit, Math.sqrt(vCorner * vCorner + 2 * (4 + 3 * skill) * a));
+  }
+  const curveHere = track.frame(r.s, f).curve;
+  const err = want - r.d;
+  const psiWant = clamp(err * 0.09, -0.2, 0.2);
+  const feed = (curveHere * r.v * r.v * (1 - TUNE.roadAssist)) / TUNE.gripCarve;
+  out.steer = clamp(feed + (psiWant - r.psi) * 5.5, -1, 1);
+  out.slide = r.v > limit + 0.6;
+  const load = Math.abs(curveHere) * r.v * r.v;
+  out.tuck = !out.slide && load < TUNE.gripTuck * (0.4 + 0.45 * skill) && r.v < 17 + 19 * skill;
+  return out;
+}
+
+export const laneFor = (i: number) => [LANE * 0.45, -LANE * 0.45, LANE * 1.4, -LANE * 1.4][i % 4];

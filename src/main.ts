@@ -1,0 +1,317 @@
+import '@fontsource/barlow/latin-500.css';
+import '@fontsource/barlow/latin-600.css';
+import '@fontsource/barlow/latin-700.css';
+import '@fontsource/barlow-condensed/latin-700.css';
+import './ui/style.css';
+import * as THREE from 'three';
+import { COURSES, type CourseId } from './core/courses';
+import { clamp01, damp } from './core/math';
+import { Sound } from './game/audio';
+import { Controls } from './game/input';
+import { NO_INPUT, crashRider, newRider, stepRider, type Input, type Rider } from './game/physics';
+import { RIVALS, driveRival, laneFor } from './game/rivals';
+import { Scoring, parTime } from './game/scoring';
+import { Traffic } from './game/traffic';
+import type { Room } from './net/room';
+import { cleanCode, cleanName, packPose, type Finish, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
+import { LOOKS } from './render/riderModel';
+import { Stage, type Quality } from './render/stage';
+import { $, h, secs } from './ui/dom';
+import { Hud } from './ui/hud';
+import { save, store } from './ui/save';
+
+const STEP = 1 / 120;
+type Mode = 'menu' | 'race' | 'done';
+interface Other { id: string; name: string; look: number; r: Rider; cheer: boolean; pose: Pose | null; at: number; finish: number | null; tag: HTMLElement }
+
+const params = new URLSearchParams(location.search);
+const online = !import.meta.env.VITE_SOLO;
+
+class Game {
+  stage: Stage; hud = new Hud(); sound = new Sound(save.muted); controls: Controls;
+  mode: Mode = 'menu'; paused = false;
+  me = newRider(); input: Input = { ...NO_INPUT }; scoring = new Scoring(); traffic!: Traffic;
+  t = 0; seed = 1; finish: number | null = null;
+  rival: { i: number; r: Rider; input: Input; finish: number | null } | null = null;
+  others = new Map<string, Other>(); room: Room | null = null; results: Finish[] = []; grid: PlayerInfo[] = [];
+  private acc = 0; private last = 0; private angle = 0; private count = 9; private sendIn = 0; private startAt = 0; private screen: 'menu' | 'room' | 'pause' | 'result' | 'busy' | '' = '';
+  private coast = 0; private error = '';
+
+  constructor() {
+    const q = save.quality !== 'auto' ? save.quality : save.steady ? 'low' : matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
+    this.stage = new Stage($<HTMLCanvasElement>('view'), (params.get('q') as Quality) || q);
+    // Too slow on automatic: start in low graphics next time.
+    this.stage.onStruggle = () => { if (save.quality === 'auto') store({ steady: true }); };
+    this.controls = new Controls($('pad'), $('t-tuck'), $('t-slide'), $('knob'));
+    const touch = () => document.body.classList.toggle('touching', this.controls.touch); this.controls.onTouch = touch; touch();
+    $('t-pause').addEventListener('click', () => this.pause(true));
+    addEventListener('pointerdown', () => this.sound.unlock()); addEventListener('keydown', (e) => this.key(e));
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.mode === 'race' && !this.room) this.pause(true); });
+    addEventListener('pagehide', () => this.room?.leave());
+    this.load(save.course);
+  }
+
+  private load(c: CourseId) { this.stage.setCourse(c); this.traffic = new Traffic(this.stage.world.track, this.seed); this.stage.setTraffic(this.traffic); }
+  get track() { return this.stage.world.track; }
+  get course() { return this.track.course.id; }
+
+  // ---- Starting a ride ----
+  private begin(c: CourseId, seed: number, lane: number, inSecs: number) {
+    this.seed = seed; if (c !== this.course) this.stage.setCourse(c);
+    this.traffic = new Traffic(this.track, seed); this.stage.setTraffic(this.traffic);
+    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.startAt = performance.now() + inSecs * 1000; this.count = Math.ceil(inSecs); this.acc = 0; this.coast = 0;
+    this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show('');
+  }
+  solo(i = Math.min(save.beaten, RIVALS.length - 1), c: CourseId = save.course) {
+    store({ course: c }); this.clearOthers(); this.begin(c, 1 + Math.floor(Math.random() * 1e6), laneFor(1), 3);
+    const r = newRider(laneFor(0), 1.2); this.rival = { i, r, input: { ...NO_INPUT }, finish: null };
+    this.addOther('rival', RIVALS[i].name, i + 1, r); this.stage.clearRiders(new Set(['me', 'rival']));
+  }
+  private addOther(id: string, name: string, look: number, r: Rider) {
+    const tag = h('div', {}, name); $('tags').append(tag);
+    const o: Other = { id, name, look, r, cheer: false, pose: null, at: 0, finish: null, tag }; this.others.set(id, o); return o;
+  }
+  private dropOther(id: string) { const o = this.others.get(id); if (!o) return; o.tag.remove(); this.others.delete(id); this.stage.removeRider(id); }
+  private clearOthers() { for (const id of [...this.others.keys()]) this.dropOther(id); this.rival = null; }
+
+  // ---- Online ----
+  private events = {
+    room: (r: RoomState) => {
+      for (const o of [...this.others.values()]) if (this.room && !r.players.some((p) => p.id === o.id)) this.dropOther(o.id);
+      // While only the countdown changes, update the line of text and leave the buttons alone.
+      const look = JSON.stringify({ ...r, startsIn: 0 }), same = look === this.lobbyLook && this.screen === 'room' && $('room-status'); this.lobbyLook = look;
+      if (this.mode === 'menu' && same) $('room-status').textContent = this.lobbyStatus(); else if (this.mode === 'menu') this.show('room'); else if (this.mode === 'done') this.show('result');
+      if (this.mode === 'race' && r.phase === 'lobby' && this.finish === null) { this.mode = 'menu'; this.show('room'); }
+    },
+    go: (g: { course: CourseId; seed: number; grid: string[]; inMs: number }) => {
+      const room = this.room; if (!room) return; const mine = g.grid.indexOf(room.me); if (mine < 0) return;
+      this.clearOthers(); this.grid = room.state.players.slice(); this.begin(g.course, g.seed, laneFor(mine), g.inMs / 1000);
+      this.me.s = -Math.floor(mine / 4) * 2.4;
+      g.grid.forEach((id, i) => { const p = this.grid.find((q) => q.id === id); if (p && id !== room.me) this.addOther(id, p.name, p.look, newRider(laneFor(i), -Math.floor(i / 4) * 2.4)); });
+      this.stage.clearRiders(new Set(['me', ...this.others.keys()]));
+    },
+    pose: (id: string, p: Pose) => { const o = this.others.get(id); if (o && (!o.pose || p[0] >= o.pose[0])) { o.pose = p; } },
+    done: (f: Finish) => { if (!this.results.some((x) => x.id === f.id)) this.results.push(f); const o = this.others.get(f.id); if (o) { o.finish = f.time; o.cheer = true; } if (this.mode === 'done') this.show('result'); },
+    closed: (why: string) => { this.room = null; this.error = why; if (this.mode === 'race' && this.finish === null) { this.hud.place(why); } else this.toMenu(); },
+  };
+  private async connect(what: string, make: (R: typeof Room, self: { name: string; look: number }) => Promise<Room>) {
+    this.error = ''; this.busy = what; this.show('busy'); const token = ++this.attempt;
+    try {
+      const { Room } = await import('./net/room');
+      const room = await make(Room, { name: cleanName(save.name), look: save.look });
+      if (token !== this.attempt) { room.leave(); return; }
+      this.clearOthers(); this.room = room; this.show('room');
+    } catch (e) { if (token === this.attempt) { this.error = (e as Error).message; this.show('menu'); } }
+  }
+  private lobbyLook = ''; private busy = ''; private attempt = 0;
+  quick() { void this.connect('Looking for other riders…', (R, me) => R.quick(this.events, me, save.course)); }
+  create() { void this.connect('Making your room…', (R, me) => R.create(this.events, me, save.course)); }
+  join(code: string) { const c = cleanCode(code); if (c.length !== 5) { this.error = 'Room codes have five letters.'; this.show('menu'); return; } void this.connect(`Joining ${c}…`, (R, me) => R.join(this.events, me, c)); }
+  leaveRoom() { this.room?.leave(); this.room = null; this.toMenu(); }
+
+  toMenu() {
+    if (this.room) { this.mode = 'menu'; this.hud.big(''); this.show('room'); return; }
+    this.mode = 'menu'; this.paused = false; this.clearOthers(); this.hud.big(''); this.hud.place(''); this.t = 0; this.show('menu');
+  }
+  next() { if (this.room) { if (this.room.isHost && this.room.state.phase === 'lobby') this.room.start(); else this.toMenu(); } else this.solo(); }
+  pause(on: boolean) { if (this.mode !== 'race') return; this.paused = on; this.controls.clear(); this.show(on ? 'pause' : ''); }
+
+  private key(e: KeyboardEvent) {
+    this.sound.unlock(); const el = e.target as HTMLElement; if (e.repeat || el.tagName === 'INPUT') return;
+    if (e.code === 'KeyM') { this.mute(); return; }
+    if (this.mode === 'race') { if (e.code === 'Escape' || e.code === 'KeyP') this.pause(!this.paused); else if (e.code === 'KeyR' && !this.room) this.solo(this.rival?.i, this.course); }
+    else if (this.mode === 'done' && this.coast > 0.7) {
+      if (e.code === 'Space' && el.tagName !== 'BUTTON') { e.preventDefault(); this.next(); } else if (e.code === 'KeyN' && !this.room) this.solo(undefined, other(this.course)); else if (e.code === 'Escape') this.toMenu();
+    }
+  }
+  mute() { store({ muted: !save.muted }); this.sound.mute = save.muted; if (this.screen) this.show(this.screen); }
+
+  // ---- Every frame ----
+  frame = (now: number) => {
+    requestAnimationFrame(this.frame); const dt = Math.min(0.1, Math.max(0.001, (now - this.last) / 1000)); this.last = now;
+    if (document.hidden) return; this.tick(dt);
+  };
+  tick(dt: number) {
+    if (this.mode === 'menu') { this.menuFrame(dt); return; }
+    const frozen = this.paused && !this.room;
+    if (!frozen) {
+      this.controls.read(this.input); if (this.paused || this.mode === 'done') Object.assign(this.input, NO_INPUT);
+      if (this.room) { // online everyone follows the same clock, even after a stutter
+        const behind = (performance.now() - this.startAt) / 1000 - this.t; if (this.t < 0) { this.t += behind; this.acc = 0; } else { if (behind > 0.6) Object.assign(this.input, NO_INPUT); if (behind > 20) this.t += behind - 20; this.acc = Math.min(behind, 20); }
+      } else this.acc += dt;
+      while (this.acc >= STEP) { this.acc -= STEP; this.step(); }
+      const c = Math.ceil(-this.t); if (this.t < 0 && c < this.count && c <= 3 && c > 0) { this.count = c; this.hud.big(String(c)); this.sound.count(); } else if (this.t >= 0 && this.count > 0) { this.count = 0; this.hud.big('Go'); this.sound.go(); }
+    }
+    const v = frozen ? 0.0001 : dt; this.draw(v);
+    this.net(dt);
+  }
+
+  private step() {
+    this.t += STEP; if (this.t < 0) return;
+    const { me, track, traffic, t } = this;
+    if (this.finish === null) {
+      let draft = 0; for (const o of this.others.values()) { const gap = o.r.s - me.s; if (gap > 1 && gap < 14 && Math.abs(o.r.d - me.d) < 1.1) draft = Math.max(draft, 1 - gap / 16); }
+      const before = me.crashes, was = this.scoring.note; stepRider(me, this.input, track, STEP, draft);
+      if (traffic.hits(me, t)) crashRider(me);
+      if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
+      this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points();
+      if (me.s >= track.length) this.crossLine();
+    } else { // roll out, arms up
+      this.coast += STEP; const stop = track.end - 130 - me.s; me.v = Math.max(0, damp(me.v, stop > 60 ? 11 : Math.max(0, stop * 0.16), 0.9, STEP));
+      me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.crash = 0; me.s += me.v * STEP;
+    }
+    const q = this.rival;
+    if (q) {
+      if (q.finish === null) { driveRival(q.r, RIVALS[q.i].skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (q.r.s >= track.length) { q.finish = t; } }
+      else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, -2.6, 0.6, STEP); }
+    }
+    if (this.room) for (const o of this.others.values()) this.follow(o);
+  }
+
+  /** Remote riders: carry on from their last message, easing towards it. */
+  private follow(o: Other) {
+    const p = o.pose, r = o.r; if (!p) return; const age = Math.min(0.6, Math.max(0, this.t - p[0]));
+    const s = p[1] + p[3] * Math.cos(p[4]) * age, d = p[2] + p[3] * Math.sin(p[4]) * age;
+    r.v = p[3]; r.s += r.v * STEP; if (Math.abs(s - r.s) > 12) r.s = s; else r.s = damp(r.s, s, 7, STEP); r.d = damp(r.d, d, 9, STEP);
+    r.psi = damp(r.psi, p[4], 9, STEP); r.lat = damp(r.lat, p[5], 9, STEP); r.slide = Math.abs(p[6]); if (p[6]) r.slideDir = Math.sign(p[6]); r.tuck = p[7]; r.push = p[8]; r.crash = p[9];
+  }
+
+  private crossLine() {
+    this.finish = this.t; this.mode = 'done'; this.coast = 0; const c = this.course, time = this.t; this.scoring.finish(time, parTime(this.track.length));
+    const old = save.best[c]; this.record = !old || time < old.time; this.topPoints = !old || this.scoring.points > old.points;
+    store({ best: { ...save.best, [c]: { time: Math.min(time, old?.time ?? 1e9), points: Math.max(this.scoring.points, old?.points ?? 0) } } });
+    let won = true; const q = this.rival;
+    if (q) {
+      if (q.finish !== null) this.rivalTime = q.finish;
+      else { const r = { ...q.r }, i = { ...q.input }; let t = this.t; while (r.s < this.track.length && t < this.t + 60) { driveRival(r, RIVALS[q.i].skill, this.track, this.traffic, t, i); stepRider(r, i, this.track, STEP); if (this.traffic.hits(r, t)) crashRider(r); t += STEP; } this.rivalTime = t; }
+      won = time < this.rivalTime; if (won) store({ beaten: Math.max(save.beaten, q.i + 1) });
+    }
+    if (this.room) { won = !this.results.length; this.room.sendDone(time, this.scoring.points); }
+    this.sound.finish(won); this.show('result');
+  }
+  private record = false; private topPoints = false; private rivalTime = 0;
+
+  private net(dt: number) {
+    if (!this.room || this.t < 0) return; this.sendIn -= dt;
+    if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me)); }
+  }
+
+  private motion(r: Rider, cheer: boolean) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, cheer, idle: wait }; }
+  private spot = new THREE.Vector3();
+
+  private draw(dt: number) {
+    const { me, stage } = this; stage.placeRider('me', save.look, me, this.motion(me, this.finish !== null), dt);
+    let ahead = 0;
+    for (const o of this.others.values()) {
+      const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, o.cheer || (o.id === 'rival' && this.rival?.finish != null)), dt); if (o.r.s > me.s || (o.finish !== null && this.finish === null)) ahead++;
+      model.root.visible = Math.abs(o.r.s - me.s) < 500;
+    }
+    stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide }, dt, this.finish !== null ? 1.15 : 0);
+    stage.render(dt, Math.max(0, this.t), me.s);
+    for (const o of this.others.values()) {
+      const gap = o.r.s - me.s, p = stage.rider(o.id, o.look).headAnchor.getWorldPosition(this.spot).project(stage.camera), on = p.z < 1 && gap > -1.5 && gap < 320 && Math.abs(p.x) < 1.1;
+      o.tag.hidden = !on; if (on) { o.tag.style.transform = `translate(${((p.x + 1) / 2) * innerWidth}px, ${((1 - p.y) / 2) * innerHeight}px) translate(-50%, -100%)`; const s = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== s) o.tag.textContent = s; }
+    }
+    if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? '' : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
+    let near = 0; for (const c of this.traffic.cars) near = Math.max(near, 1 - Math.abs(this.traffic.at(c, Math.max(0, this.t)) - me.s) / 26);
+    this.sound.frame(this.t < 0 || this.paused ? 0 : me.v, me.tuck, me.crash > 0 ? 0 : me.slide, me.offroad || me.crash > 0, clamp01(near), true);
+  }
+
+  private menuFrame(dt: number) {
+    this.angle += dt * 0.07; const wide = innerWidth > 700;
+    this.stage.clearRiders(new Set(['me']));
+    this.stage.placeRider('me', save.look, { s: 24, d: 1.3, psi: 0 }, { v: 0, lat: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, push: 0, crash: 0, cheer: false, idle: true }, dt);
+    this.stage.showcase(24, 1.3, 0.28 + Math.sin(this.angle) * 0.3, wide ? 3.3 : 4, 0.8, wide ? -0.95 : 0); this.stage.render(dt, 0, 24);
+    this.sound.frame(3, 0, 0, false, 0, false);
+  }
+
+  // ---- Screens ----
+  private show(s: Game['screen']) {
+    this.screen = s; const ui = $('ui'), typing = (document.activeElement as HTMLElement | null)?.id, riding = this.mode === 'race';
+    this.hud.show(riding || this.mode === 'done' ? this.mode !== 'done' : false); $('touch').hidden = !(riding && this.controls.touch && !this.paused); $('tags').hidden = this.mode === 'menu';
+    ui.replaceChildren(...(s === 'menu' ? [this.menu()] : s === 'room' ? [this.lobby()] : s === 'pause' ? [this.pauseMenu()] : s === 'result' ? [this.result()] : s === 'busy' ? [this.wait()] : []));
+    if (typing) document.getElementById(typing)?.focus();
+  }
+  private btn(text: string, on: () => void, cls = 'btn', extra: Record<string, unknown> = {}) { return h('button', { class: cls, type: 'button', onclick: () => { this.sound.unlock(); on(); }, ...extra }, text); }
+  private courses(pick: (c: CourseId) => void, cur: CourseId, off = false) {
+    return h('div', { class: 'pick' }, ...Object.values(COURSES).map((c) => h('button', { type: 'button', 'aria-pressed': cur === c.id, disabled: off, onclick: () => pick(c.id) }, c.name, h('small', {}, save.best[c.id] ? `Best ${secs(save.best[c.id]!.time)} s` : c.blurb))));
+  }
+  private setCourse(c: CourseId) { if (c === this.course) return; $('load-text').textContent = 'Building the road…'; $('load').classList.remove('off'); setTimeout(() => { this.load(c); $('load').classList.add('off'); }, 60); }
+
+  private menu() {
+    const r = Math.min(save.beaten, RIVALS.length - 1), rv = RIVALS[r], code = h('input', { id: 'code', maxlength: 5, placeholder: 'Code', 'aria-label': 'Room code', autocomplete: 'off', autocapitalize: 'characters', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.join(code.value); } });
+    return h('section', { class: 'screen' },
+      h('h1', {}, 'Sundown Run'), h('p', {}, 'One board, one steep road, and the light going fast.'),
+      this.error && h('p', { class: 'error', role: 'alert' }, this.error),
+      this.courses((c) => { store({ course: c }); this.setCourse(c); this.show('menu'); }, save.course),
+      h('div', { class: 'row' }, this.btn(`Race ${rv.name}`, () => this.solo(r), 'btn go'), h('p', {}, save.beaten >= RIVALS.length ? 'You have beaten everyone. Go faster.' : `${rv.line}. Rival ${r + 1} of ${RIVALS.length}.`)),
+      online ? h('h2', {}, 'Race other people') : null,
+      online ? h('div', { class: 'row' }, this.btn('Quick race', () => this.quick()), this.btn('Make a room', () => this.create())) : h('p', {}, 'This is the solo preview. Online racing works in the full version.'),
+      online ? h('div', { class: 'row' }, code, this.btn('Join', () => this.join(code.value))) : null,
+      h('div', { class: 'row', style: 'align-items:end;gap:18px' },
+        h('label', {}, 'Your name', h('input', { id: 'name', maxlength: 14, value: save.name, placeholder: 'Rider', autocomplete: 'off', oninput: (e: Event) => store({ name: (e.target as HTMLInputElement).value }) })),
+        h('label', {}, 'Shirt', h('div', { class: 'shirts' }, ...LOOKS.map((l, i) => h('button', { type: 'button', style: `background:${l.shirt}`, 'aria-label': `Shirt ${i + 1}`, 'aria-pressed': save.look === i, onclick: () => { store({ look: i }); this.stage.removeRider('me'); this.show('menu'); } }))))),
+      h('div', { class: 'grow' }), this.keys(), this.settings());
+  }
+  private keys() {
+    return h('div', {}, h('div', { class: 'keys' }, ...([['A D', 'steer'], ['W', 'tuck'], ['S', 'slide'], ['R', 'restart']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t))),
+      h('p', { class: 'only-touch' }, 'Drag your left thumb to steer. Hold Tuck to go faster and Slide to brake into bends.'));
+  }
+  private settings() {
+    const q = (['auto', 'low', 'medium', 'high'] as const), cur = save.quality;
+    return h('div', { class: 'row' }, this.btn(save.muted ? 'Sound off' : 'Sound on', () => this.mute(), 'btn text'),
+      this.btn(`Graphics ${cur}`, () => { store({ quality: q[(q.indexOf(cur) + 1) % q.length] }); location.reload(); }, 'btn text'));
+  }
+  private wait() { return h('section', { class: 'screen' }, h('h1', {}, 'Sundown Run'), h('p', { role: 'status' }, this.busy), h('div', { class: 'row' }, this.btn('Cancel', () => { this.attempt++; this.show('menu'); }))); }
+
+  private lobbyStatus() {
+    const room = this.room!, st = room.state, alone = st.players.length < 2;
+    return st.phase === 'racing' ? 'A ride is under way. You join the next one.' : st.startsIn !== null ? `Starting in ${st.startsIn}` : alone ? (st.open ? 'Waiting for another rider. You can start alone meanwhile.' : 'Send the code or link to your friends.') : room.isHost ? 'Start when everyone is here.' : 'Waiting for the host to start.';
+  }
+  private lobby() {
+    const room = this.room; if (!room?.state) return this.wait(); const st = room.state, host = room.isHost, link = `${location.origin}${location.pathname}?room=${st.code}`;
+    const share = this.btn('Copy invite link', async () => {
+      try { if (navigator.share && this.controls.touch) await navigator.share({ title: 'Sundown Run', text: `Race me. Room ${st.code}`, url: link }); else { await navigator.clipboard.writeText(link); share.textContent = 'Copied'; } } catch { share.textContent = link; }
+    });
+    return h('section', { class: 'screen' }, st.open ? h('h1', {}, 'Public race') : h('div', {}, h('p', {}, 'Room code'), h('div', { class: 'codebig' }, st.code)),
+      !st.open && h('div', { class: 'row' }, share),
+      this.courses((c) => { room.setCourse(c); store({ course: c }); }, st.course, !host || st.phase !== 'lobby'),
+      h('ul', { class: 'riders' }, ...st.players.map((p) => h('li', {}, h('i', { style: `background:${LOOKS[p.look].shirt}` }), h('span', {}, p.name), h('small', {}, [p.id === room.me ? 'you' : '', p.id === st.host ? 'host' : ''].filter(Boolean).join(', '))))),
+      h('p', { role: 'status', id: 'room-status' }, this.lobbyStatus()), h('div', { class: 'row' }, host && this.btn('Start', () => room.start(), 'btn go', { disabled: st.phase !== 'lobby' }), this.btn('Leave', () => this.leaveRoom())), h('div', { class: 'grow' }), this.keys());
+  }
+  private pauseMenu() {
+    return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.solo(this.rival?.i, this.course)), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
+      h('div', { class: 'row' }, this.btn(save.muted ? 'Sound off' : 'Sound on', () => this.mute(), 'btn text')));
+  }
+  private result() {
+    const time = this.finish ?? 0, stats = h('div', { class: 'stats' },
+      h('div', {}, `${secs(time)} s`, h('small', { class: this.record ? 'new' : '' }, this.record ? 'your best time' : `best ${secs(save.best[this.course]?.time ?? time)}`)),
+      h('div', {}, Math.round(this.scoring.points).toLocaleString('en-US'), h('small', { class: this.topPoints ? 'new' : '' }, this.topPoints ? 'points, your most' : 'points')),
+      h('div', {}, `${Math.round(this.scoring.topSpeed)} mph`, h('small', {}, 'top speed')));
+    if (this.room) {
+      const room = this.room, st = room.state, list = this.results.slice().sort((a, b) => a.time - b.time), place = list.findIndex((f) => f.id === room.me) + 1, name = (id: string) => this.grid.find((p) => p.id === id)?.name ?? 'Rider', ready = st.phase === 'lobby';
+      return h('section', { class: 'screen result' }, h('h1', {}, place === 1 ? 'You won' : place ? `You came ${ordinal(place)}` : 'Finished'), stats,
+        h('ol', { class: 'board' }, ...list.map((f, i) => h('li', { class: f.id === room.me ? 'me' : '' }, h('span', {}, String(i + 1)), h('span', {}, name(f.id)), h('span', {}, `${f.time.toFixed(2)} s`), h('span', {}, f.points.toLocaleString('en-US'))))),
+        h('p', { role: 'status' }, ready ? (st.startsIn !== null ? `Next ride in ${st.startsIn}` : room.isHost ? '' : 'Waiting for the host.') : 'Riders are still coming down.'),
+        h('div', { class: 'row' }, room.isHost && this.btn('Next ride', () => room.start(), 'btn go', { disabled: !ready }), this.btn('Room', () => this.toMenu()), this.btn('Leave', () => this.leaveRoom())));
+    }
+    if (!this.rival) return h('section', { class: 'screen result' }, h('h1', {}, 'Finished'), h('p', {}, 'The host left, so this ride has no final standings.'), stats, h('div', { class: 'row' }, this.btn('Menu', () => this.toMenu(), 'btn go')));
+    const rv = RIVALS[this.rival?.i ?? 0], gap = this.rivalTime - time, won = gap > 0, more = won && (this.rival?.i ?? 0) + 1 < RIVALS.length;
+    return h('section', { class: 'screen result' }, h('div', {}, h('h1', {}, won ? `You beat ${rv.name}` : `${rv.name} beat you`), h('p', { style: 'font-size:21px;margin-top:6px' }, `by ${secs(Math.abs(gap))} s`)), stats,
+      h('div', { class: 'row' }, this.btn(more ? `Race ${RIVALS[(this.rival?.i ?? 0) + 1].name}` : 'Next ride', () => this.solo(), 'btn go'), this.btn(COURSES[other(this.course)].name, () => this.solo(undefined, other(this.course))), this.btn('Menu', () => this.toMenu())),
+      h('div', { class: 'keys' }, h('span', {}, h('kbd', {}, 'space'), 'next ride'), h('span', {}, h('kbd', {}, 'N'), COURSES[other(this.course)].name.toLowerCase())));
+  }
+  start() {
+    this.show('menu'); $('load').classList.add('off'); this.last = performance.now(); requestAnimationFrame(this.frame);
+    const code = params.get('room'); if (online && code) { history.replaceState(null, '', location.pathname); this.join(code); }
+  }
+}
+const other = (c: CourseId): CourseId => (c === 'coast' ? 'canyon' : 'coast');
+const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th');
+
+const boot = () => {
+  try { const g = new Game(); g.start(); if (import.meta.env.DEV) Object.assign(window, { game: g }); }
+  catch (e) { console.error(e); $('load-text').textContent = 'This browser could not start 3D graphics. Try an up-to-date Chrome, Safari or Firefox.'; }
+};
+// Give the loading screen and the lettering for the shirts a moment to appear first.
+void Promise.race([document.fonts.load('700 46px "Barlow Condensed"'), new Promise((r) => setTimeout(r, 1500))]).then(() => requestAnimationFrame(() => setTimeout(boot, 30)));
