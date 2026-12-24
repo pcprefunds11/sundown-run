@@ -22,10 +22,10 @@ function asphalt(T: Theme, noise: THREE.Texture) {
         vec2 m=vR; float dist=length(vW-cameraPosition); gNear=exp(-dist*.03);
         vec3 t1=texture2D(asp,m/2.1).rgb, t2=texture2D(asp,m.yx/6.7+.31).rgb;
         t2=mix(t2,texture2D(asp,m,9.).rgb,.8);
-        vec3 grain=mix(t2*1.05,t1*.7+t2*.35,smoothstep(70.,8.,dist));
+        vec3 even=texture2D(asp,m,9.).rgb; vec3 grain=mix(t2*1.05,mix(even,t1,.62)*.7+t2*.35,smoothstep(70.,8.,dist));
         float w1=texture2D(nz,vec2(m.x*.05,m.y*.016)).g, w2=texture2D(nz,vec2(m.x*.02,m.y*.0045)).b, w3=texture2D(nz,m*.11).r;
         float wheel=exp(-pow((abs(abs(m.x)-2.1)-.78)*2.6,2.));
-        vec3 col=diffuseColor.rgb*grain*5.4*(.84+w1*.09+w2*.20)*(1.-wheel*.20);
+        vec3 col=diffuseColor.rgb*grain*5.4*(.86+w1*.07+w2*.15)*(1.-wheel*.20);
         col*=mix(1.,.90+.18*w3,.4);
         // Repair patches: darker rectangles with a sealed rim.
         vec2 cell=vec2(floor((m.x+4.8)/2.4),floor(m.y/11.)); float hp=h1(cell+3.1);
@@ -39,7 +39,7 @@ function asphalt(T: Theme, noise: THREE.Texture) {
         gPool=${wet ? 'smoothstep(.42,.62,w1*.55+w3*.45+wheel*.13)' : '0.'}; col*=1.-${(wet * 0.45).toFixed(2)};
         diffuseColor.rgb=col;`)
       .replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor=${wet ? 'mix(.34,.045,gPool)' : 'clamp(.80-wheel*.13+w2*.16-w1*.10-gPaint*.12,.45,1.)'};`)
+        roughnessFactor=${wet ? 'mix(.34,.045,gPool)' : 'clamp(.66-wheel*.13+w2*.14-w1*.10-gPaint*.10,.36,1.)'};`)
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
         { vec2 g=(texture2D(aspN,vR/2.1).xy*2.-1.)*gNear*${wet ? '.35*(1.-gPool)' : '.62'};
           vec3 T_=normalize(dFdx(vViewPosition)*dFdy(vR.y)-dFdy(vViewPosition)*dFdx(vR.y)); vec3 B_=cross(normal,T_);

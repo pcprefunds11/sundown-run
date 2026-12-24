@@ -152,10 +152,10 @@ function facadeMaterial(st: Style, night: boolean) {
       .replace('#include <color_fragment>', /* glsl */ `gMark=vec3(0.); gLit=vec3(0.);
         vec2 cell=floor(vF), f=fract(vF); vec3 tint=vColor.rgb;
         if(vB.x<-.5 || cell.y<0. || cell.y>=vB.z){ diffuseColor.rgb=tint*(vB.x<-.5?1.:cell.y<0.?.62:.92); }
-        else { float id=cell.y<.5?vB.y:mod(vB.x+floor(h3(vec3(cell.x,floor(vB.w),7.))*2.)*4.,8.); vec2 at=(vec2(mod(id,4.),3.-floor(id/4.))+f*.984+.008)/4.;
+        else { float wB=floor(vB.w+.5), id=floor((cell.y<.5?vB.y:mod(floor(vB.x+.5)+floor(h3(vec3(cell.x,wB,7.))*2.)*4.,8.))+.5); vec2 at=(vec2(mod(id,4.),3.-floor(id/4.))+f*.984+.008)/4.;
           vec2 dx=dFdx(vF)/4., dy=dFdy(vF)/4.; vec3 c=textureGrad(atlas,at,dx,dy).rgb; gMark=textureGrad(marks,at,dx,dy).rgb;
           diffuseColor.rgb=c*mix(vec3(1.),tint,clamp(gMark.b,0.,1.));
-          float on=step(h3(vec3(cell,vB.w)),litK); vec3 warm=mix(vec3(1.,.72,.40),vec3(.82,.92,1.),step(.72,h3(vec3(cell.yx,vB.w+3.))));
+          float on=step(h3(vec3(cell,wB)),litK); vec3 warm=mix(vec3(1.,.72,.40),vec3(.82,.92,1.),step(.72,h3(vec3(cell.yx,wB+3.))));
           gLit=warm*gMark.r*on*(.55+.45*f.y)*1.25*power+c*gMark.g*2.1*power; }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.12,gMark.r); ')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance=gLit;');

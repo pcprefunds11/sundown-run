@@ -6,6 +6,9 @@ export interface Note { text: string; points: number; times: number }
 export const COMBO = 7;
 
 /** Points for slides and close passes. Points in progress are lost in a crash. */
+/** How a rider ends a race: only the fastest finisher celebrates. `times` holds every rider's time, null while still riding. */
+export const ending = (time: number | null, times: (number | null)[]) => (time === null ? null : times.some((t) => t !== null && t < time) ? 'lost' : 'won');
+
 export class Scoring {
   points = 0; topSpeed = 0;
   slideFeet = 0; slidePoints = 0;

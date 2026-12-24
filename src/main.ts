@@ -11,12 +11,12 @@ import { Controls } from './game/input';
 import { NO_INPUT, crashRider, newRider, stepRider, type Input, type Rider } from './game/physics';
 import { RIVALS, driveRival, laneFor } from './game/rivals';
 import { better, medalFor, medalTimes, type Medal } from './game/medals';
-import { Scoring, parTime } from './game/scoring';
+import { Scoring, ending, parTime } from './game/scoring';
 import { Traffic } from './game/traffic';
 import type { Room } from './net/room';
 import { JOIN_SECS, MAX_RIDERS, cleanCode, cleanName, packPose, type Finish, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
 import { loadAssets } from './render/assets';
-import { LOOKS } from './render/riderModel';
+import { LOOKS, type Ending } from './render/riderModel';
 import { Stage, type Quality } from './render/stage';
 import { $, h, secs } from './ui/dom';
 import { Hud } from './ui/hud';
@@ -24,7 +24,7 @@ import { save, store } from './ui/save';
 
 const STEP = 1 / 120;
 type Mode = 'menu' | 'race' | 'done';
-interface Other { id: string; name: string; look: number; r: Rider; cheer: boolean; pose: Pose | null; at: number; finish: number | null; tag: HTMLElement }
+interface Other { id: string; name: string; look: number; r: Rider; pose: Pose | null; at: number; finish: number | null; tag: HTMLElement }
 
 const pictures = import.meta.glob('./assets/maps/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const picture = (c: CourseId) => pictures[`./assets/maps/${c}.webp`];
@@ -42,11 +42,14 @@ class Game {
   private acc = 0; private last = 0; private angle = 0; private count = 9; private sendIn = 0; private startAt = 0; private screen: 'menu' | 'room' | 'pause' | 'result' | 'busy' | '' = '';
   private coast = 0; private error = '';
 
-  constructor() {
-    const q = save.quality !== 'auto' ? save.quality : save.steady ? 'low' : matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
+  constructor(beat: number) {
+    // Automatic starts at the best and steps down only on devices that cannot keep up.
+    const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4, q = save.quality !== 'auto' ? save.quality : save.level ?? (small ? 'medium' : 'high');
     this.stage = new Stage($<HTMLCanvasElement>('view'), (params.get('q') as Quality) || q);
-    // Too slow on automatic: start in low graphics next time.
-    this.stage.onStruggle = () => { if (save.quality === 'auto') store({ steady: true }); };
+    this.stage.beat = beat;
+    this.stage.onStruggle = () => { const now = this.stage.quality; if (save.quality !== 'auto' || now === 'low') return; const next = now === 'high' ? 'medium' : 'low'; store({ level: next }); this.stage.lighten(next); };
+    // Out of graphics memory: come back with a lighter setting. Phones also do this to pages left in the background, which is no fault of the setting.
+    $('view').addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!document.hidden) this.stage.onStruggle(); if (document.hidden || this.stage.quality !== q) location.reload(); });
     this.controls = new Controls($('pad'), $('t-tuck'), $('t-slide'), $('t-nitro'), $('knob'));
     const touch = () => document.body.classList.toggle('touching', this.controls.touch); this.controls.onTouch = touch; touch();
     $('t-pause').addEventListener('click', () => this.pause(true));
@@ -75,7 +78,7 @@ class Game {
   }
   private addOther(id: string, name: string, look: number, r: Rider) {
     const tag = h('div', {}, name); $('tags').append(tag);
-    const o: Other = { id, name, look, r, cheer: false, pose: null, at: 0, finish: null, tag }; this.others.set(id, o); return o;
+    const o: Other = { id, name, look, r, pose: null, at: 0, finish: null, tag }; this.others.set(id, o); return o;
   }
   private dropOther(id: string) { const o = this.others.get(id); if (!o) return; o.tag.remove(); this.others.delete(id); this.stage.removeRider(id); }
   private clearOthers() { for (const id of [...this.others.keys()]) this.dropOther(id); this.rival = null; }
@@ -97,7 +100,7 @@ class Game {
       this.stage.clearRiders(new Set(['me', ...this.others.keys()]));
     },
     pose: (id: string, p: Pose) => { const o = this.others.get(id); if (o && (!o.pose || p[0] >= o.pose[0])) { o.pose = p; } },
-    done: (f: Finish) => { if (!this.results.some((x) => x.id === f.id)) this.results.push(f); const o = this.others.get(f.id); if (o) { o.finish = f.time; o.cheer = true; } if (this.mode === 'done') this.show('result'); },
+    done: (f: Finish) => { if (!this.results.some((x) => x.id === f.id)) this.results.push(f); const o = this.others.get(f.id); if (o) o.finish = f.time; if (this.mode === 'done') this.show('result'); },
     closed: (why: string) => { this.room = null; this.error = why; if (this.mode === 'race' && this.finish === null) { this.hud.place(why); } else this.toMenu(); },
   };
   private async connect(what: string, make: (R: typeof Room, self: { name: string; look: number }) => Promise<Room>) {
@@ -163,13 +166,13 @@ class Game {
       this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points(this.scoring.note.times);
       if (me.burning && !lit) { this.sound.ignite(); this.stage.bump(0.35); } if (tank < 1 && me.nitro >= 1) this.sound.full();
       if (me.s >= track.length) this.crossLine();
-    } else { // roll out, arms up
+    } else { // roll out: arms up for the winner, head down for the rest
       this.coast += STEP; const stop = track.end - 130 - me.s; me.v = Math.max(0, damp(me.v, stop > 60 ? 11 : Math.max(0, stop * 0.16), 0.9, STEP));
       me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.boost = damp(me.boost, 0, 6, STEP); me.burning = false; me.crash = 0; me.s += me.v * STEP;
     }
     const q = this.rival;
     if (q) {
-      if (q.finish === null) { driveRival(q.r, RIVALS[q.i].skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (q.r.s >= track.length) { q.finish = t; } }
+      if (q.finish === null) { driveRival(q.r, RIVALS[q.i].skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (q.r.s >= track.length) { q.finish = t; this.others.get('rival')!.finish = t; } }
       else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, -2.6, 0.6, STEP); }
     }
     if (this.room) for (const o of this.others.values()) this.follow(o);
@@ -204,14 +207,14 @@ class Game {
     if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me)); }
   }
 
-  private motion(r: Rider, cheer: boolean) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, cheer, idle: wait }; }
+  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, end, idle: wait }; }
   private spot = new THREE.Vector3();
 
   private draw(dt: number) {
-    const { me, stage } = this; stage.placeRider('me', save.look, me, this.motion(me, this.finish !== null), dt);
+    const { me, stage } = this, rest = [...this.others.values()].map((o) => o.finish), all = [this.finish, ...rest]; stage.placeRider('me', save.look, me, this.motion(me, ending(this.finish, rest)), dt);
     let ahead = 0;
     for (const o of this.others.values()) {
-      const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, o.cheer || (o.id === 'rival' && this.rival?.finish != null)), dt); if (o.r.s > me.s || (o.finish !== null && this.finish === null)) ahead++;
+      const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, ending(o.finish, all)), dt); if (o.r.s > me.s || (o.finish !== null && this.finish === null)) ahead++;
       model.root.visible = Math.abs(o.r.s - me.s) < 500 && model.root.position.distanceTo(stage.camera.position) > 2.1; // never fill the whole view
     }
     stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
@@ -233,7 +236,7 @@ class Game {
   private menuFrame(dt: number) {
     this.angle += dt * 0.07; const wide = innerWidth > 700;
     this.stage.clearRiders(new Set(['me']));
-    this.stage.placeRider('me', save.look, { s: 24, d: 1.3, psi: 0 }, { v: 0, lat: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, push: 0, crash: 0, cheer: false, idle: true }, dt);
+    this.stage.placeRider('me', save.look, { s: 24, d: 1.3, psi: 0 }, { v: 0, lat: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, push: 0, crash: 0, idle: true }, dt);
     this.stage.showcase(24, 1.3, 0.28 + Math.sin(this.angle) * 0.3, wide ? 3.3 : 4, 0.8, wide ? -0.95 : 0); this.stage.render(dt, 0, 24);
     this.sound.frame({ v: 3, tuck: 0, slide: 0, rough: false, boost: 0, push: 0, riding: false, muffled: false, racing: false, combo: 1, car: null });
   }
@@ -345,12 +348,18 @@ class Game {
 const after = (c: CourseId): CourseId => COURSE_LIST[(COURSE_LIST.findIndex((x) => x.id === c) + 1) % COURSE_LIST.length].id;
 const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th');
 
+/** Seconds between frames with nothing to draw: tells a slow device from one that is only allowed 30 a second. */
+const heartbeat = () => new Promise<number>((done) => {
+  const gaps: number[] = []; let last = 0; setTimeout(() => done(1 / 60), 900);
+  const next = (now: number) => { if (last) gaps.push(now - last); last = now; if (gaps.length < 11) requestAnimationFrame(next); else { gaps.sort((a, b) => a - b); done(Math.min(gaps[5], 34) / 1000); } };
+  requestAnimationFrame(next);
+});
 const boot = async () => {
   const say = (t: string) => { $('load-text').textContent = t; };
   try { await loadAssets((k) => say(`Loading riders ${Math.round(k * 100)}%`)); }
   catch (e) { console.error(e); say('Some files did not arrive. Check your connection and reload the page.'); return; }
-  say(`Driving to ${COURSES[save.course].name}…`); await new Promise((r) => setTimeout(r, 60));
-  try { const g = new Game(); g.start(); if (import.meta.env.DEV) Object.assign(window, { game: g }); }
+  say(`Driving to ${COURSES[save.course].name}…`); await new Promise((r) => setTimeout(r, 60)); const beat = await heartbeat();
+  try { const g = new Game(beat); g.start(); if (import.meta.env.DEV) Object.assign(window, { game: g }); }
   catch (e) { console.error(e); say('This browser could not start 3D graphics. Try an up-to-date Chrome, Safari or Firefox.'); }
 };
 // Give the loading screen and the lettering for the shirts a moment to appear first.

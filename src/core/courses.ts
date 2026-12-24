@@ -57,9 +57,9 @@ export const COURSES: Record<CourseId, Course> = {
       haze: { color: [.32, .47, .66], density: .00011, glow: .62 }, exposure: 1,
       left: { kind: 'sea' }, right: { kind: 'bank', amp: [1, 19] }, hills: { height: 190, from: 140, to: 1300 }, sea: true,
       ground: { base: '#7d5c2f', alt: '#94743f', green: '#4a4620', dirt: '#5b3f25', rock: '#4a4038', verge: '#75592f', shrub: '#1d1f0d', shrubs: 1 },
-      grass: { amount: 1.5, height: 1.1, a: '#b5853a', b: '#d0a65c', c: '#6d6728', bare: .05 },
+      grass: { amount: 1.5, height: 1.1, a: '#a67c3c', b: '#c49c5c', c: '#5f5a28', bare: .05 },
       plants: [
-        { kind: 'oak', every: 23, side: -1, near: 5, far: 34, size: [.9, 1.45], tint: ['#5a5a28', '#7c6a34'] }, { kind: 'oak', every: 52, side: 1, near: 8, far: 50, size: [.7, 1.2], tint: ['#565a28', '#75652f'] },
+        { kind: 'oak', every: 23, side: -1, near: 5, far: 34, size: [.9, 1.45], tint: ['#5a5a28', '#7c6a34'] }, { kind: 'oak', every: 27, side: 1, near: 4.5, far: 44, size: [.8, 1.35], tint: ['#565a28', '#75652f'] },
         { kind: 'bush', every: 5, side: -1, near: 3.4, far: 40, size: [.7, 1.7], tint: ['#454c22', '#6e6530'] }, { kind: 'bush', every: 7, side: 1, near: 5, far: 60, size: [.8, 2.2], tint: ['#4c5024', '#7a6a34'] }],
       forest: { kind: 'oak', amount: .55, tint: ['#55592c', '#7d713e'], side: 1, near: 34 },
       rocks: { amount: 1.3, size: 1, color: '#a08c74' },

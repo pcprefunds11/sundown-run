@@ -3,7 +3,7 @@ import { Track, ROAD_HALF } from '../src/core/track';
 import { NO_INPUT, crashRider, newRider, stepRider, MPH, type Input } from '../src/game/physics';
 import { Traffic } from '../src/game/traffic';
 import { RIVALS, driveRival } from '../src/game/rivals';
-import { Scoring } from '../src/game/scoring';
+import { Scoring, ending } from '../src/game/scoring';
 import { COURSES, COURSE_LIST, isCourse, type CourseId } from '../src/core/courses';
 import { MEDALS, better, medalFor, medalTimes } from '../src/game/medals';
 
@@ -136,4 +136,15 @@ describe('combos and medals', () => {
 
 describe('maps', () => {
   it('has twelve, all filed under their own name', () => { expect(ids).toHaveLength(12); for (const c of COURSE_LIST) { expect(COURSES[c.id]).toBe(c); expect(isCourse(c.id)).toBe(true); } for (const bad of ['x', '__proto__', 'toString', 4, null]) expect(isCourse(bad)).toBe(false); });
+});
+
+describe('how a rider ends the race', () => {
+  it('only celebrates for the first across the line', () => {
+    expect(ending(null, [80, null])).toBe(null); // still riding
+    expect(ending(80, [null, null])).toBe('won');
+    expect(ending(80, [84.2, null])).toBe('won');
+    expect(ending(80, [79.9, null])).toBe('lost');
+    expect(ending(80, [90, 85, 79])).toBe('lost');
+    expect(ending(80, [])).toBe('won'); // a run alone
+  });
 });

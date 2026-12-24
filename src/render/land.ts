@@ -77,7 +77,7 @@ export class Land {
   }
 }
 
-const COLS = [0, 0.35, 1.1, 2.1, 3.6, 5.6, 8, 11, 15, 20, 26, 33, 42, 53, 67, 85, 108, 137, 175, 225, 290, 365];
+const COLS = [0, 0.35, 1.1, 2.1, 3.6, 5.6, 8, 11, 15, 20, 26, 33, 42, 53, 67, 85, 108, 122, 137, 155, 175, 199, 225, 256, 290, 327, 365];
 const LAT = [...COLS.map((c) => -EDGE - c).reverse(), ...COLS.map((c) => EDGE + c)];
 export const CHUNK = 96;
 
@@ -121,12 +121,14 @@ const STRIP = 4;
 /** Corner points of the ground beside the road: rows along it, columns across it. */
 export function strip(land: Land) {
   const track = land.track, p = { x: 0, y: 0, z: 0 }, q = { s: 0, d: 0, over: 0 }, W = LAT.length, rows = Math.floor((track.end + LEAD_IN - 4) / STRIP) + 1, pos = new Float32Array(rows * W * 3);
+  // One column past the meeting line stays level, so that the crest between two stretches has no notches.
+  const gap = LAT.map((_, j) => 0.5 + Math.abs(LAT[j]) - Math.min(Math.abs(LAT[j]), Math.abs(LAT[j - 1] ?? 1e9), Math.abs(LAT[j + 1] ?? 1e9)));
   for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
     const i = (r * W + j) * 3, far = Math.abs(LAT[j]); track.point(-LEAD_IN + r * STRIP, LAT[j], p); pos[i] = p.x; pos[i + 2] = p.z;
     if (far <= EDGE) { pos[i + 1] = p.y - 0.09; continue; }
     // On the inside of a bend the outer columns reach across to another stretch of road. They dive under it there.
     track.nearest(p.x, p.z, q); const crossed = q.over ? 0 : far - Math.abs(q.d);
-    pos[i + 1] = land.height(p.x, p.z) - (j === 0 || j === W - 1 ? 14 : 0) - Math.min(70, Math.max(0, crossed - 0.5) * 0.9);
+    pos[i + 1] = land.height(p.x, p.z) - (j === 0 || j === W - 1 ? 14 : 0) - Math.min(70, Math.max(0, crossed - gap[j]) * 0.9);
   }
   return { pos, rows, W };
 }
@@ -178,8 +180,8 @@ export function buildLand(land: Land, noise: THREE.Texture) {
   for (let i = 0; i < gp.count; i++) {
     const x = gp.getX(i) + ox, z = gp.getZ(i) + oz;
     track.nearest(x, z, q); right.push(q.d > 0);
-    const under = Math.abs(q.d) < 370 && !q.over && q.s > -LEAD_IN + 1;
-    gp.setXYZ(i, x, land.height(x, z) - (under ? 34 + 50 * (1 - Math.abs(q.d) / 370) : 0), z);
+    const e = Math.abs(q.d), under = !q.over && q.s > -LEAD_IN + 1 ? smoothstep(362, 285, e) : 0; // sinks gently below the detailed strip, so the join does not show on the skyline
+    gp.setXYZ(i, x, land.height(x, z) - under * (34 + 50 * (1 - e / 370)), z);
   }
   g.computeVertexNormals();
   const gn = g.attributes.normal, gc = new Float32Array(gp.count * 3), gi = new Float32Array(gp.count * 3);

@@ -6,7 +6,7 @@ import type { Traffic } from '../game/traffic';
 import { Cars } from './cars';
 import { Land, buildLand } from './land';
 import { makeOcean } from './ocean';
-import { buildForest, buildGrass, buildRocks, buildTrees } from './plants';
+import { buildForest, buildGrass, buildRocks, buildScrub, buildTrees } from './plants';
 import { Post } from './post';
 import { buildFlags, buildPoles, buildSigns } from './props';
 import { buildBanners, buildGuards, buildLamps, buildLandmarks, buildTown, type Lamp } from './town';
@@ -18,10 +18,11 @@ import { Sky } from './sky';
 import { Smoke } from './smoke';
 
 export type Quality = 'low' | 'medium' | 'high';
-const Q = {
-  low: { dpr: 1, samples: 2, blur: 5, rays: false, shadow: 1024, grass: 20000, reach: 110, plants: 0.55, sky: 1024, forest: 4000, town: 0.5 },
-  medium: { dpr: 1.5, samples: 2, blur: 7, rays: true, shadow: 1536, grass: 50000, reach: 170, plants: 0.8, sky: 2048, forest: 9000, town: 0.8 },
-  high: { dpr: 2, samples: 4, blur: 11, rays: true, shadow: 2048, grass: 95000, reach: 230, plants: 1.1, sky: 4096, forest: 16000, town: 1 },
+// high is made for phones from about 2022 on and for ordinary computers; medium and low are for older ones.
+export const Q = {
+  low: { dpr: 1, samples: 2, blur: 5, rays: false, contact: 0, shadow: 1024, span: 34, grass: 26000, reach: 110, plants: 0.55, scrub: 0.4, sky: 3072, forest: 4000, town: 0.5 },
+  medium: { dpr: 1.6, samples: 4, blur: 7, rays: true, contact: 6, shadow: 2048, span: 40, grass: 65000, reach: 170, plants: 0.8, scrub: 0.75, sky: 4096, forest: 10000, town: 0.8 },
+  high: { dpr: 2.25, samples: 4, blur: 11, rays: true, contact: 10, shadow: 4096, span: 52, grass: 120000, reach: 240, plants: 1.1, scrub: 1.2, sky: 6144, forest: 18000, town: 1 },
 };
 
 interface World { track: Track; land: Land; group: THREE.Group; lamps: Lamp[]; far: THREE.InstancedMesh[] }
@@ -39,20 +40,22 @@ export class Stage {
   private scale = 1; private slow = 0; private fast = 0; private f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
   private cam = { aside: 0, d: 0, h: 0, roll: 0, fov: 62, back: 3.6, ready: false }; private shake = 0;
   fade = 1;
-  /** Called when even half resolution is too slow for this device. */
+  /** Called when this setting is too heavy for the device, even at a lower resolution. */
   onStruggle = () => {};
 
-  constructor(private canvas: HTMLCanvasElement, readonly quality: Quality) {
+  private span: number;
+
+  constructor(private canvas: HTMLCanvasElement, public quality: Quality) {
     installHaze();
-    const q = Q[quality];
+    const q = Q[quality]; this.span = q.span;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.toneMapping = THREE.NoToneMapping; this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.fog = this.fog; this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(q.shadow, q.shadow); const c = this.sun.shadow.camera; c.left = -34; c.right = 34; c.top = 34; c.bottom = -34; c.near = 1; c.far = 260;
-    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 1.4; this.sun.shadow.intensity = 1;
+    this.sun.shadow.mapSize.set(q.shadow, q.shadow); const c = this.sun.shadow.camera; c.left = c.bottom = -q.span; c.right = c.top = q.span; c.near = 1; c.far = 300;
+    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.055; this.sun.shadow.radius = 1.4; this.sun.shadow.intensity = 1;
     this.scene.add(this.sun, this.sun.target, this.smoke.mesh);
-    this.post = new Post(this.renderer, { samples: q.samples, blurSteps: q.blur, rays: q.rays });
+    this.post = new Post(this.renderer, { samples: q.samples, blurSteps: q.blur, rays: q.rays, contact: q.contact });
     this.resize(); addEventListener('resize', () => this.resize());
   }
 
@@ -63,13 +66,23 @@ export class Stage {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
-  /** Drops resolution when frames take too long, raises it again when there is room. */
+  /** Seconds between frames when nothing is drawn. Phones saving battery hold every page to 30 a second. */
+  beat = 1 / 60;
+  /**
+   * Keeps the ride smooth: when frames take too long it lowers the resolution, then drops
+   * contact shading, then asks for a lighter setting. It all comes back when there is room.
+   */
   private adapt(dt: number) {
-    if (dt > 1 / 42) { this.slow += dt; this.fast = 0; } else { this.slow = Math.max(0, this.slow - dt * 0.5); this.fast += dt; }
-    if (this.slow > 1.2 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.85); this.slow = 0; this.resize(); }
-    else if (this.slow > 4) { this.slow = -60; this.onStruggle(); }
-    else if (this.fast > 14 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.1); this.fast = 0; this.resize(); }
+    if (dt >= 0.1) return; // a pause or a loading hitch says nothing about speed
+    if (dt > Math.max(1 / 45, this.beat * 1.3)) { this.slow += dt; this.fast = 0; } else { this.slow = Math.max(0, this.slow - dt * 0.5); this.fast += dt; }
+    if (this.slow > 1.2) {
+      this.slow = 0;
+      if (this.scale > 0.78) this.scale *= 0.86; else if (this.post.contact) { this.post.contact = false; return; } else if (this.scale > 0.55) this.scale *= 0.86; else { this.slow = -60; this.onStruggle(); return; }
+      this.resize();
+    } else if (this.fast > 12 && (this.scale < 1 || !this.post.contact)) { this.fast = 0; if (!this.post.contact) this.post.contact = true; else { this.scale = Math.min(1, this.scale * 1.1); this.resize(); } }
   }
+  /** A lighter setting: resolution now, scenery from the next map on. */
+  lighten(q: Quality) { this.quality = q; this.scale = 1; this.resize(); }
 
   /** Only one map is kept in memory at a time, so phones do not run out. */
   setCourse(id: CourseId) {
@@ -81,14 +94,14 @@ export class Stage {
     this.sky?.dispose(); this.weather?.dispose(); if (this.ocean) discard(this.ocean); this.ocean = this.weather = null; this.bulbs = [];
 
     setLight(track.course); this.fog.color.setRGB(...T.haze.color); this.fog.density = T.haze.density;
-    this.sky = new Sky(this.renderer, q.sky, T); scene.environment = this.sky.env; scene.environmentIntensity = T.light.ambient * 1.55; scene.add(this.sky.mesh);
+    this.sky = new Sky(this.renderer, this.quality === 'high' && matchMedia('(pointer: fine)').matches ? q.sky * 4 / 3 : q.sky, T); scene.environment = this.sky.env; scene.environmentIntensity = T.light.ambient * 1.22; scene.add(this.sky.mesh);
     this.sun.color.setRGB(...T.light.color); this.sun.intensity = T.light.power;
     if (T.sea) { this.ocean = makeOcean(this.sky.texture, this.noise, this.fog, T.sky.night ? 0.15 : 1); scene.add(this.ocean); }
     if (T.weather) { this.weather = makeWeather(T.weather, this.quality === 'low' ? 0.4 : 1); scene.add(this.weather.mesh); }
     this.post.setLook(T.exposure, T.sky.glow, T.sky.night ? 0 : Math.min(1, T.haze.glow * 1.35));
 
     const land = new Land(track), group = new THREE.Group(), lit = buildLamps(land);
-    group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildForest(land, q.forest), buildRocks(land, q.plants), buildFlags(land), buildSigns(land), buildTown(land, q.town), buildGuards(land), buildBanners(land), buildLandmarks(land), lit.group);
+    group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildScrub(land, q.scrub), buildForest(land, q.forest), buildRocks(land, q.plants), buildFlags(land), buildSigns(land), buildTown(land, q.town), buildGuards(land), buildBanners(land), buildLandmarks(land), lit.group);
     if (T.poles) group.add(buildPoles(land));
     if (lit.lamps.length) for (let i = 0; i < 3; i++) { const b = new THREE.PointLight(T.lampColor ?? '#ffd9a0', 0, 26, 1.7); this.bulbs.push(b); scene.add(b); }
     group.traverse((o) => { if (!(o as THREE.InstancedMesh).isInstancedMesh) o.updateMatrix(); });
@@ -164,12 +177,12 @@ export class Stage {
     if (this.bulbs.length) { const l = this.world.lamps, gap = l[1].s - l[0].s, first = Math.floor((focusS - l[0].s) / gap); this.bulbs.forEach((b, i) => { const q = l[Math.max(0, Math.min(l.length - 1, first + i))]; b.position.copy(q.at); b.intensity = 150 * smoothstep(gap * 1.9, gap * 0.75, Math.abs(q.s - focusS - gap * 0.45)); }); }
     for (const o of this.world.far) { const b = o.boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < o.userData.reach * (this.quality === 'low' ? 0.65 : 1); }
     const reach = Q[this.quality].reach, grass = this.world.group.getObjectByName('grass');
-    if (grass) for (const o of grass.children) { const b = (o as THREE.InstancedMesh).boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < reach; }
+    if (grass) for (const o of grass.children) { const b = (o as THREE.InstancedMesh).boundingSphere!; const far = b.center.distanceTo(cam.position) - b.radius, m = o as THREE.InstancedMesh; o.visible = far < reach; const g = m.userData.lod as THREE.BufferGeometry[]; m.geometry = far < 22 ? g[0] : g[1]; }
     // Shadow window follows the view, snapped to whole texels so edges do not crawl.
-    const f = new THREE.Vector3(); cam.getWorldDirection(f); f.y = 0; f.normalize().multiplyScalar(22).add(cam.position);
-    const texel = 68 / this.sun.shadow.mapSize.x, L = new THREE.Matrix4().lookAt(SUN, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), Li = L.clone().invert();
+    const f = new THREE.Vector3(); cam.getWorldDirection(f); f.y = 0; f.normalize().multiplyScalar(this.span - 13).add(cam.position);
+    const texel = this.span * 2 / this.sun.shadow.mapSize.x, L = new THREE.Matrix4().lookAt(SUN, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), Li = L.clone().invert();
     f.applyMatrix4(Li); f.x = Math.round(f.x / texel) * texel; f.y = Math.round(f.y / texel) * texel; f.applyMatrix4(L);
-    this.sun.target.position.copy(f); this.sun.position.copy(f).addScaledVector(SUN, 130); this.sun.target.updateMatrixWorld();
+    this.sun.target.position.copy(f); this.sun.position.copy(f).addScaledVector(SUN, 150); this.sun.target.updateMatrixWorld();
     this.post.render(this.scene, cam, dt, time.value, this.fade);
   }
 }

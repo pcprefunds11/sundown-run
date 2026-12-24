@@ -58,6 +58,7 @@ const POSES = {
   boost: { p: [-0.02, 0.74, 0.16], pe: [0.3, 1.0, 0], ce: [0.1, 1.36, 0], he: [0.02, 0.2, 0], hl: [-0.36, 0.80, 0.52], hr: [0.36, 0.82, 0.50], el: [-0.9, 0.7, 0], er: [0.9, 0.7, 0] },
   slide: { p: [-0.33, 0.43, 0.1], pe: [0.25, 0.5, -0.5], ce: [0.15, 0.72, -0.78], he: [0.1, 0.12, -0.14], hl: [-0.98, 0.07, -0.02], hr: [0.3, 1.0, -0.3], el: [-0.3, 0.5, 1], er: [0.6, -0.8, 0.5] },
   cheer: { p: [0.0, 0.96, 0.04], pe: [0.75, 0.0, 0], ce: [0.45, -0.03, 0], he: [0.1, -0.05, 0], hl: [-0.72, 1.62, -0.1], hr: [0.72, 1.68, 0.08], el: [-0.2, -1, 0.3], er: [0.2, -1, 0.3] },
+  lost: { p: [0.0, 0.88, 0.1], pe: [0.55, 0.46, 0], ce: [0.32, 0.9, 0], he: [0.05, 0.8, 0], hl: [-0.2, 0.58, -0.24], hr: [0.24, 0.58, -0.2], el: [-0.6, 0.1, 0.8], er: [0.6, 0.1, 0.8] },
   push: { p: [0.02, 0.86, 0.02], pe: [0.2, 0.42, 0], ce: [0.1, 0.6, 0], he: [0.0, 0.1, 0], hl: [-0.4, 0.85, -0.35], hr: [0.4, 0.9, 0.3], el: [-0.6, 0, 1], er: [0.6, 0, 1] },
   fall: { p: [-0.1, 0.25, 0.25], pe: [0.4, 1.45, 0.2], ce: [0.2, 1.52, 0.15], he: [0.1, 0.9, 0], hl: [-0.55, 0.14, -0.75], hr: [0.5, 0.12, -0.7], el: [-1, 0.3, 0], er: [1, 0.3, 0] },
 } satisfies Record<string, Pose>;
@@ -73,7 +74,8 @@ const FLAT = Object.fromEntries(NAMES.map((n) => [n, flatPose(POSES[n])])) as Re
 const SLIDE_R = flatPose(mirrorPose(POSES.slide));
 
 export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'african'; shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
-export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; boost?: number; cheer: boolean; idle: boolean }
+export type Ending = 'won' | 'lost' | null;
+export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; idle: boolean }
 
 const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
 const eul = new THREE.Euler();
@@ -121,7 +123,7 @@ export class RiderModel {
       this.lean.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skeleton); return mesh;
     };
     const folds = texture('cloth-n');
-    add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.5, 1.5), roughness: 0.93, side: THREE.DoubleSide }), 'SHIRT'));
+    add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.93, side: THREE.DoubleSide }), 'SHIRT'));
     add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 'JEANS'));
     add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
     add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
@@ -173,7 +175,7 @@ export class RiderModel {
     const carve = clamp01(Math.abs(m.lat) / 7) * 0.85 + clamp01((m.v - 6) / 12) * 0.35;
     const slide = clamp01(m.slide);
     if (m.crash > 0) W.push([FLAT.fall, 1]);
-    else if (m.cheer) W.push([FLAT.cheer, 1]);
+    else if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
     else {
       const rest = 1 - slide, push = m.push * rest, jet = (m.boost ?? 0) * rest, tuck = m.tuck * rest * (1 - push) * (1 - jet), left = Math.max(0, rest * (1 - jet) - push - tuck);
       W.push([FLAT.boost, jet]);
