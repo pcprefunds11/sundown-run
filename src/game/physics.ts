@@ -19,7 +19,14 @@ export const TUNE = {
 export interface Input { steer: number; tuck: boolean; slide: boolean; nitro: boolean }
 export const NO_INPUT: Input = { steer: 0, tuck: false, slide: false, nitro: false };
 
+/** Every race is this many runs down the hill. Crossing the line takes you straight back to the top, at the same speed. */
+export const LAPS = 3;
+/** Seconds after the jump back to the top in which cars cannot hit you: time to see the road. */
+const GRACE = 1.6;
+
 export interface Rider {
+  /** laps completed, and seconds of safety left */
+  lap: number; safe: number;
   /** along, across, speed, angle to the road */
   s: number; d: number; v: number; psi: number;
   steer: number; tuck: number; slide: number; slideDir: number;
@@ -33,9 +40,16 @@ export interface Rider {
 }
 
 export const newRider = (d = 0, s = 0): Rider => ({
-  s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
+  lap: 0, safe: 0, s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
   push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0,
 });
+
+/** Metres ridden since the start, over all laps. */
+export const ridden = (r: Rider, track: Track) => r.lap * track.length + r.s;
+export const finished = (r: Rider, track: Track) => r.lap >= LAPS - 1 && r.s >= track.length;
+/** Puts a rider so many metres into the race. */
+export function placeAt(r: Rider, total: number, track: Track) { r.lap = Math.min(LAPS - 1, Math.max(0, Math.floor(total / track.length))); r.s = total - r.lap * track.length; }
+function round(r: Rider, track: Track) { if (r.s >= track.length && r.lap < LAPS - 1) { r.s -= track.length; r.lap++; r.safe = GRACE; } }
 
 const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
 
@@ -47,10 +61,11 @@ export function crashRider(r: Rider) {
 /** Advance one rider. Pure maths: the same code drives you and the rivals. */
 export function stepRider(r: Rider, input: Input, track: Track, dt: number, draft = 0) {
   track.frame(r.s, f);
+  r.safe = Math.max(0, r.safe - dt);
   if (r.crash > 0) {
     r.crash -= dt;
     r.v = Math.max(0, r.v - 16 * dt);
-    r.s += r.v * dt;
+    r.s += r.v * dt; round(r, track);
     r.d = damp(r.d, clamp(r.d, -ROAD_HALF, ROAD_HALF), 2, dt);
     r.lat = 0;
     if (r.crash <= 0) {
@@ -98,6 +113,7 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
   r.v = Math.max(0.5, r.v + a * dt);
   r.d += r.v * Math.sin(r.psi) * dt;
   r.s += (r.v * Math.cos(r.psi) * dt) / Math.max(0.4, 1 - f.curve * r.d);
+  round(r, track);
   if (Math.abs(r.d) > ROAD_HALF + TUNE.edge) crashRider(r);
 }
 

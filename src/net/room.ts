@@ -1,14 +1,18 @@
 import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
 import type { CourseId } from '../core/courses';
-import { JOIN_SECS, MAX_RIDERS, PROTOCOL, SEND_HZ, cleanCourse, cleanLook, cleanName, countdown, newCode, readPose, type Finish, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
+import { JOIN_SECS, MAX_RIDERS, PROTOCOL, SEND_HZ, cleanCourse, cleanLook, cleanName, countdown, newCode, readPose, type Finish, type Go, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
 
 const PREFIX = `sundown-run-v${PROTOCOL}-`;
-const OPEN_ROOMS = 6;
+const OPEN_ROOMS = 12;
 const START_DELAY = 4200;
 
+type Answer = 'ok' | 'missing' | 'full' | 'version' | 'busy';
+
 export interface RoomEvents {
+  /** Computer riders for the places nobody took. */
+  fill(players: PlayerInfo[]): PlayerInfo[];
   room(r: RoomState): void;
-  go(g: { course: CourseId; seed: number; grid: string[]; inMs: number }): void;
+  go(g: Go): void;
   pose(id: string, p: Pose): void;
   done(f: Finish): void;
   closed(why: string): void;
@@ -47,15 +51,15 @@ export class Room {
     throw new Error('Could not make a room. Please try again.');
   }
   static async join(ev: RoomEvents, self: { name: string; look: number }, code: string) {
-    const room = new Room(ev, self), r = await room.connect(PREFIX + code);
+    const room = new Room(ev, self), r = await room.connect(PREFIX + code, false);
     if (r === 'ok') return room;
     room.leave();
     throw new Error(r === 'full' ? 'That room is full.' : r === 'version' ? 'That room runs a different version. Refresh the page and try again.' : `No room found with code ${code}.`);
   }
-  /** Finds a public room with space, or opens one. */
+  /** Finds a public room with space that is not racing yet, or opens one. */
   static async quick(ev: RoomEvents, self: { name: string; look: number }, course: CourseId) {
     for (let n = 1; n <= OPEN_ROOMS; n++) for (let attempt = 0; attempt < 3; attempt++) {
-      const guest = new Room(ev, self), r = await guest.connect(`${PREFIX}open-${n}`);
+      const guest = new Room(ev, self), r = await guest.connect(`${PREFIX}open-${n}`, true);
       if (r === 'ok') return guest;
       guest.leave();
       if (r !== 'missing') break;
@@ -88,7 +92,7 @@ export class Room {
     conn.on('data', (raw) => {
       const m = raw as ToHost, g = this.guests.get(conn.peer); if (!m || typeof m !== 'object' || !g) return;
       if (m.k === 'hello' && !g.info) {
-        const no = m.p !== PROTOCOL ? 'version' : this.state.players.length >= MAX_RIDERS ? 'full' : null;
+        const no = m.p !== PROTOCOL ? 'version' : this.state.players.length >= MAX_RIDERS ? 'full' : m.now && this.state.phase === 'racing' ? 'busy' : null;
         if (no) { conn.send({ k: 'no', why: no } satisfies ToGuest); setTimeout(() => conn.close(), 500); this.guests.delete(conn.peer); return; }
         g.info = { id: conn.peer, name: cleanName(m.name), look: cleanLook(m.look) };
         this.state.players.push(g.info); this.publish();
@@ -106,15 +110,16 @@ export class Room {
     conn.on('iceStateChanged', (s) => { if (s === 'failed' || s === 'closed') gone(); });
   }
 
-  private connect(id: string) {
-    return new Promise<'ok' | 'missing' | 'full' | 'version'>((resolve, reject) => {
+  /** `now`: only if the next race is about to start, not to watch one that is under way. */
+  private connect(id: string, now: boolean) {
+    return new Promise<Answer>((resolve, reject) => {
       const p = (this.peer = new Peer(peerOptions())); let settled = false;
-      const end = (r: 'ok' | 'missing' | 'full' | 'version') => { if (!settled) { settled = true; clearTimeout(limit); resolve(r); } };
+      const end = (r: Answer) => { if (!settled) { settled = true; clearTimeout(limit); resolve(r); } };
       const limit = setTimeout(() => { if (p.open) end('missing'); else { settled = true; p.destroy(); reject(new Error(OFFLINE)); } }, 12000);
       p.on('error', (e) => { if (e.type === 'peer-unavailable') end('missing'); else if (!settled && !p.open) { settled = true; clearTimeout(limit); reject(new Error(OFFLINE)); } });
       p.on('open', () => {
         const c = (this.up = p.connect(id, { reliable: true, serialization: 'json' }));
-        c.on('open', () => c.send({ k: 'hello', p: PROTOCOL, ...this.self } satisfies ToHost));
+        c.on('open', () => c.send({ k: 'hello', p: PROTOCOL, now, ...this.self } satisfies ToHost));
         c.on('data', (raw) => {
           const m = raw as ToGuest; if (!m || typeof m !== 'object') return;
           if (m.k === 'no') end(m.why);
@@ -122,7 +127,7 @@ export class Room {
             this.me = m.you; this.state = { ...m.room, course: cleanCourse(m.room.course), players: m.room.players.slice(0, MAX_RIDERS).map((q) => ({ id: String(q.id), name: cleanName(q.name), look: cleanLook(q.look) })) };
             if (!settled) { this.timer = window.setInterval(() => c.open && c.send({ k: 'ping', at: performance.now() } satisfies ToHost), 2000); c.send({ k: 'ping', at: performance.now() } satisfies ToHost); }
             end('ok'); queueMicrotask(() => this.ev.room(this.state));
-          } else if (m.k === 'go') this.ev.go({ course: cleanCourse(m.course), seed: Number(m.seed) | 0, grid: m.grid.map(String), inMs: Math.max(500, Number(m.inMs) - this.lag / 2) });
+          } else if (m.k === 'go') this.ev.go({ course: cleanCourse(m.course), seed: Number(m.seed) | 0, grid: m.grid.map(String).slice(0, MAX_RIDERS), riders: m.riders.slice(0, MAX_RIDERS).map((q) => ({ id: String(q.id), name: cleanName(q.name), look: cleanLook(q.look) })), inMs: Math.max(500, Number(m.inMs) - this.lag / 2) });
           else if (m.k === 'poses') { for (const [k, v] of Object.entries(m.all)) { const q = readPose(v); if (q && k !== this.me) this.ev.pose(k, q); } }
           else if (m.k === 'done') this.ev.done(m.f);
           else if (m.k === 'pong') this.lag = this.lag * 0.7 + (performance.now() - m.at) * 0.3;
@@ -160,17 +165,21 @@ export class Room {
   }
   private go() {
     this.raced = true; this.state.phase = 'racing'; this.state.startsIn = null; this.poses = {};
-    const grid = this.state.players.map((p) => p.id); this.racing = new Set(grid); this.publish();
-    const go = { course: this.state.course, seed: Math.floor(Math.random() * 1e6), grid, inMs: START_DELAY };
+    const ids = this.state.players.map((p) => p.id); this.racing = new Set(ids); this.publish();
+    const riders = this.state.open ? this.ev.fill(this.state.players) : [];
+    const go: Go = { course: this.state.course, seed: Math.floor(Math.random() * 1e6), grid: [...ids, ...riders.map((q) => q.id)], riders, inMs: START_DELAY };
     this.broadcast({ k: 'go', ...go }); this.ev.go(go);
   }
   sendPose(p: Pose) { if (this.isHost) this.poses[this.me] = p; else if (this.up?.open) this.up.send({ k: 'pose', pose: p } satisfies ToHost); }
   sendDone(time: number, points: number) { if (this.isHost) this.finished({ id: this.me, time, points }); else this.up?.send({ k: 'done', time, points } satisfies ToHost); }
+  /** Computer riders live in the host's browser and are passed on like everybody else. */
+  sendCpu(id: string, p: Pose) { if (this.isHost) this.poses[id] = p; }
+  cpuDone(f: Finish) { if (this.isHost) { this.broadcast({ k: 'done', f }); this.ev.done(f); } }
   private overTimer = 0;
   private finished(f: Finish) {
     if (!this.racing.delete(f.id)) return;
     this.broadcast({ k: 'done', f }); this.ev.done(f);
-    clearTimeout(this.overTimer); this.overTimer = window.setTimeout(() => { this.racing.clear(); this.checkOver(); }, 45000);
+    clearTimeout(this.overTimer); this.overTimer = window.setTimeout(() => { this.racing.clear(); this.checkOver(); }, 90000);
     this.checkOver();
   }
   private checkOver() {

@@ -1,21 +1,21 @@
-import { FEET, MPH, type Rider } from './physics';
+import { FEET, LAPS, MPH, type Rider } from './physics';
 import { SIZE, type Traffic } from './traffic';
 
 export interface Note { text: string; points: number; times: number }
 /** Seconds in which the next trick must follow to keep a combo alive. */
 export const COMBO = 7;
 
-/** Points for slides and close passes. Points in progress are lost in a crash. */
 /** How a rider ends a race: only the fastest finisher celebrates. `times` holds every rider's time, null while still riding. */
 export const ending = (time: number | null, times: (number | null)[]) => (time === null ? null : times.some((t) => t !== null && t < time) ? 'lost' : 'won');
 
+/** Points for slides and close passes. Points in progress are lost in a crash. */
 export class Scoring {
   points = 0; topSpeed = 0;
   slideFeet = 0; slidePoints = 0;
   /** Tricks in a row multiply each other, up to five times. */
   chain = 0; comboLeft = 0; bestCombo = 1; closeOnes = 0;
   note: Note | null = null; noteAge = 99;
-  private passed = new Set<number>();
+  private gaps: number[] = [];
   private lull = 0;
 
   step(r: Rider, traffic: Traffic, t: number, dt: number) {
@@ -37,10 +37,8 @@ export class Scoring {
     }
 
     traffic.cars.forEach((c, i) => {
-      if (this.passed.has(i)) return;
-      const gap = traffic.at(c, t) - r.s;
-      if (gap < 0) {
-        this.passed.add(i);
+      const gap = traffic.at(c, t) - r.s, before = this.gaps[i] ?? -1; this.gaps[i] = gap;
+      if (gap < 0 && before >= 0 && before < 20) { // passed just now, not a jump back to the top
         const room = Math.abs(c.d - r.d) - SIZE[c.kind].d;
         if (gap > -6 && room < 1.15) {
           const oncoming = c.speed < 0;
@@ -63,4 +61,4 @@ export class Scoring {
   }
 }
 /** Time that earns a 5,000 point finish bonus. */
-export const parTime = (length: number) => length / 25;
+export const parTime = (length: number) => (length * LAPS) / 25;

@@ -51,4 +51,11 @@ export function driveRival(r: Rider, skill: number, track: Track, traffic: Traff
   return out;
 }
 
+/** Computer riders for the places left over, in shirts nobody else wears. The number in the id is the place in RIVALS. */
+export function computerRiders(taken: { look: number }[], places: number, rand = Math.random) {
+  const free = RIVALS.map((_, i) => i).sort(() => rand() - 0.5).slice(0, Math.max(0, places - taken.length)), worn = new Set(taken.map((p) => p.look));
+  return free.map((i) => { let look = i + 1; while (worn.has(look)) look = (look + 1) % 8; worn.add(look); return { id: `cpu-${i}`, name: `${RIVALS[i].name} (CPU)`, look }; });
+}
+export const cpuSkill = (id: string) => RIVALS[Number(id.slice(4))].skill;
+
 export const laneFor = (i: number) => [LANE * 0.45, -LANE * 0.45, LANE * 1.4, -LANE * 1.4][i % 4];

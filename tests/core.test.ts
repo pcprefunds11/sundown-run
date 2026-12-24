@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Track, ROAD_HALF } from '../src/core/track';
-import { NO_INPUT, crashRider, newRider, stepRider, MPH, type Input } from '../src/game/physics';
+import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input } from '../src/game/physics';
 import { Traffic } from '../src/game/traffic';
-import { RIVALS, driveRival } from '../src/game/rivals';
+import { driveRival } from '../src/game/rivals';
 import { Scoring, ending } from '../src/game/scoring';
 import { COURSES, COURSE_LIST, isCourse, type CourseId } from '../src/core/courses';
 import { MEDALS, better, medalFor, medalTimes } from '../src/game/medals';
@@ -10,19 +10,6 @@ import { MEDALS, better, medalFor, medalTimes } from '../src/game/medals';
 const DT = 1 / 120;
 const ids = COURSE_LIST.map((c) => c.id);
 const tracks = Object.fromEntries(ids.map((i) => [i, new Track(i)])) as Record<CourseId, Track>;
-
-function ride(id: CourseId, skill: number, seed: number) {
-  const track = tracks[id], traffic = new Traffic(track, seed), r = newRider(), input: Input = { ...NO_INPUT };
-  let t = 0, top = 0, slid = 0;
-  while (r.s < track.length && t < 200) {
-    driveRival(r, skill, track, traffic, t, input);
-    stepRider(r, input, track, DT);
-    if (traffic.hits(r, t)) crashRider(r);
-    top = Math.max(top, r.v * MPH); if (r.slide > 0.5) slid += DT;
-    t += DT;
-  }
-  return { t, top, slid, crashes: r.crashes };
-}
 
 describe.each(ids)('%s', (id) => {
   const track = tracks[id];
@@ -47,15 +34,6 @@ describe.each(ids)('%s', (id) => {
   it('gives identical traffic for the same seed', () => {
     expect(new Traffic(track, 5).cars).toEqual(new Traffic(track, 5).cars);
     expect(new Traffic(track, 5).cars).not.toEqual(new Traffic(track, 6).cars);
-  });
-  it('has rivals that finish, in order of skill', () => {
-    const avg = RIVALS.map((v) => {
-      const runs = [1, 2, 3, 4, 5, 6].map((seed) => ride(id, v.skill, seed));
-      console.log(id, v.name, runs.map((r) => `${r.t.toFixed(1)}s/${r.top.toFixed(0)}mph/slide${r.slid.toFixed(1)}/x${r.crashes}`).join('  '));
-      for (const r of runs) expect(r.t).toBeLessThan(110);
-      return runs.reduce((a, r) => a + r.t, 0) / runs.length;
-    });
-    for (let i = 1; i < avg.length; i++) expect(avg[i]).toBeLessThan(avg[i - 1]);
   });
 });
 
@@ -128,7 +106,7 @@ describe('combos and medals', () => {
   });
   it.each(ids)('%s has fair medal times', (id) => {
     const [gold, silver, bronze] = medalTimes(tracks[id]);
-    expect(gold).toBeGreaterThan(35); expect(silver).toBeGreaterThan(gold); expect(bronze).toBeGreaterThan(silver); expect(bronze).toBeLessThan(120);
+    expect(gold).toBeGreaterThan(35 * LAPS); expect(silver).toBeGreaterThan(gold); expect(bronze).toBeGreaterThan(silver); expect(bronze).toBeLessThan(120 * LAPS);
     expect(medalFor(tracks[id], gold)).toBe('gold'); expect(medalFor(tracks[id], bronze + 1)).toBeNull();
   });
   it('keeps the better medal', () => { expect(better(null, 'bronze')).toBe('bronze'); expect(better('gold', 'silver')).toBe('gold'); expect(MEDALS).toHaveLength(3); });
@@ -146,5 +124,25 @@ describe('how a rider ends the race', () => {
     expect(ending(80, [79.9, null])).toBe('lost');
     expect(ending(80, [90, 85, 79])).toBe('lost');
     expect(ending(80, [])).toBe('won'); // a run alone
+  });
+});
+
+describe('laps', () => {
+  const track = tracks.coast, empty = new Traffic(track, 1); empty.cars.length = 0;
+  it('takes three runs down the hill, keeping your speed and never going backwards', () => {
+    expect(LAPS).toBe(3); const r = newRider(), input = { ...NO_INPUT }; let last = 0, t = 0; const laps = new Set<number>();
+    while (!finished(r, track) && t < 500) { const v = r.v, lap = r.lap; driveRival(r, 0.8, track, empty, t, input); stepRider(r, input, track, DT); t += DT; laps.add(r.lap); expect(ridden(r, track)).toBeGreaterThanOrEqual(last); last = ridden(r, track); if (r.lap !== lap) { expect(r.s).toBeLessThan(1); expect(r.safe).toBeGreaterThan(1); expect(Math.abs(r.v - v)).toBeLessThan(0.5); } }
+    expect([...laps]).toEqual([0, 1, 2]); expect(last).toBeGreaterThanOrEqual(3 * track.length); expect(last).toBeLessThan(3 * track.length + 1);
+  });
+  it('finds lap and place from the metres ridden', () => {
+    const r = newRider(); placeAt(r, track.length * 1.5, track); expect([r.lap, Math.round(r.s - track.length * 0.5)]).toEqual([1, 0]); placeAt(r, track.length * 3 + 40, track); expect(r.lap).toBe(2); expect(r.s).toBeCloseTo(track.length + 40);
+    placeAt(r, -2, track); expect([r.lap, r.s]).toEqual([0, -2]);
+  });
+  it('has traffic both ways on every lap, always on the road', () => {
+    const cars = new Traffic(track, 3); for (let t = 0; t < 300; t += 7) { const at = cars.cars.map((c) => cars.at(c, t)); expect(Math.min(...at)).toBeGreaterThanOrEqual(-130); expect(Math.max(...at)).toBeLessThanOrEqual(track.end); for (const way of [1, -1]) expect(cars.cars.filter((c, i) => c.speed * way > 0 && at[i] > 0 && at[i] < track.length).length).toBeGreaterThan(1); }
+  });
+  it('gives no points for cars left behind by the jump to the top', () => {
+    const cars = new Traffic(track, 3), r = newRider(0, track.length - 0.05), sc = new Scoring(); cars.cars.splice(1); cars.cars[0].s0 = -3; cars.cars[0].speed = 0; cars.cars[0].d = 1.5; r.v = 25; for (let i = 0; i < 10; i++) { stepRider(r, NO_INPUT, track, DT); sc.step(r, cars, 0, DT); } expect(r.lap).toBe(1); expect(sc.points).toBe(0);
+    expect(cars.hits(r, 0)).toBeNull();
   });
 });

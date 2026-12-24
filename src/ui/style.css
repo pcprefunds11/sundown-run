@@ -10,7 +10,8 @@ b { font-weight: 700; }
 #hud > * { position: absolute; }
 #clock { left: calc(20px + var(--safe-l)); top: calc(14px + var(--safe-t)); line-height: 1.1; }
 #clock b { font-size: 27px; display: block; }
-#clock span { font-size: 15px; color: var(--soft); }
+#clock span { font-size: 15px; color: var(--soft); display: block; }
+#clock #lap { font-size: 19px; font-weight: 700; color: #fff; }
 #speed { left: calc(20px + var(--safe-l)); bottom: calc(14px + var(--safe-b)); font-size: 19px; line-height: 1; }
 #speed b { font-size: 52px; letter-spacing: -.01em; }
 #tank { width: 150px; height: 11px; margin-top: 11px; border-radius: 6px; background: rgba(10,14,22,.5); border: 1.5px solid rgba(255,255,255,.6); overflow: hidden; }
@@ -20,6 +21,9 @@ b { font-weight: 700; }
 #times { color: #ffb347; font-weight: 700; margin-right: 10px; }
 #lines { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; background: radial-gradient(ellipse at 50% 48%, transparent 52%, rgba(255,120,40,.20) 100%); }
 #lines.on { opacity: 1; }
+#flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 40%, #fff 10%, #ffe2b0 45%, #ff9a4a 110%); }
+#flash.on { animation: flash .9s ease-out; }
+@keyframes flash { from { opacity: 1; } 25% { opacity: .85; } to { opacity: 0; } }
 #points { right: calc(20px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); font-size: 25px; font-weight: 600; line-height: 1; }
 #map { right: calc(14px + var(--safe-r)); top: calc(12px + var(--safe-t)); width: 80px; height: 130px; }
 #note { left: 0; right: 0; bottom: calc(22px + var(--safe-b)); text-align: center; font-size: 19px; font-weight: 600; transition: opacity .3s; opacity: 0; }

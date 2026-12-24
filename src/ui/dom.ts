@@ -12,3 +12,5 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<
 }
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 export const secs = (t: number) => t.toFixed(1);
+/** 95.34 -> "1:35.3" */
+export const clock = (t: number, digits = 1) => { const f = 10 ** digits, n = Math.round(t * f), m = Math.floor(n / f / 60), r = ((n - m * 60 * f) / f).toFixed(digits); return m ? `${m}:${r.padStart(3 + digits, '0')}` : r; };

@@ -8,23 +8,26 @@ import { COURSES, COURSE_LIST, type CourseId } from './core/courses';
 import { clamp01, damp } from './core/math';
 import { Sound, type Passing } from './game/audio';
 import { Controls } from './game/input';
-import { NO_INPUT, crashRider, newRider, stepRider, type Input, type Rider } from './game/physics';
-import { RIVALS, driveRival, laneFor } from './game/rivals';
+import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input, type Rider } from './game/physics';
+import { RIVALS, computerRiders, cpuSkill, driveRival, laneFor } from './game/rivals';
 import { better, medalFor, medalTimes, type Medal } from './game/medals';
 import { Scoring, ending, parTime } from './game/scoring';
 import { Traffic } from './game/traffic';
 import type { Room } from './net/room';
-import { JOIN_SECS, MAX_RIDERS, cleanCode, cleanName, packPose, type Finish, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
+import { JOIN_SECS, MAX_RIDERS, cleanCode, cleanName, packPose, type Finish, type Go, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
 import { loadAssets } from './render/assets';
 import { LOOKS, type Ending } from './render/riderModel';
 import { Stage, type Quality } from './render/stage';
-import { $, h, secs } from './ui/dom';
+import { $, clock, h, secs } from './ui/dom';
 import { Hud } from './ui/hud';
 import { save, store } from './ui/save';
 
 const STEP = 1 / 120;
 type Mode = 'menu' | 'race' | 'done';
 interface Other { id: string; name: string; look: number; r: Rider; pose: Pose | null; at: number; finish: number | null; tag: HTMLElement }
+
+/** A rider this browser drives by itself. */
+interface Cpu { id: string; skill: number; r: Rider; input: Input; finish: number | null }
 
 const pictures = import.meta.glob('./assets/maps/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const picture = (c: CourseId) => pictures[`./assets/maps/${c}.webp`];
@@ -37,10 +40,12 @@ class Game {
   mode: Mode = 'menu'; paused = false;
   me = newRider(); input: Input = { ...NO_INPUT }; scoring = new Scoring(); traffic!: Traffic;
   t = 0; seed = 1; finish: number | null = null;
-  rival: { i: number; r: Rider; input: Input; finish: number | null } | null = null;
+  cpus: Cpu[] = [];
+  /** Which rival you race one against one, or null in a race for four. */
+  duel: number | null = null;
   others = new Map<string, Other>(); room: Room | null = null; results: Finish[] = []; grid: PlayerInfo[] = [];
   private acc = 0; private last = 0; private angle = 0; private count = 9; private sendIn = 0; private startAt = 0; private screen: 'menu' | 'room' | 'pause' | 'result' | 'busy' | '' = '';
-  private coast = 0; private error = '';
+  private coast = 0; private error = ''; private notice = ''; private lapAt = 0;
 
   constructor(beat: number) {
     // Automatic starts at the best and steps down only on devices that cannot keep up.
@@ -67,53 +72,68 @@ class Game {
   private begin(c: CourseId, seed: number, lane: number, inSecs: number) {
     this.startAt = performance.now() + inSecs * 1000; this.seed = seed; if (c !== this.course) this.stage.setCourse(c);
     this.traffic = new Traffic(this.track, seed); this.stage.setTraffic(this.traffic);
-    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs) + 1; this.acc = 0; this.coast = 0;
+    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs) + 1; this.acc = 0; this.coast = 0; this.lapAt = 0; this.hud.lap(0, LAPS);
     this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show(''); this.sound.drop(c, this.room ? (this.startAt - performance.now()) / 1000 : inSecs);
   }
   solo(i = Math.min(save.beaten, RIVALS.length - 1), c: CourseId = save.course) {
     if (c !== this.course) { store({ course: c }); this.setCourse(c, () => this.solo(i, c)); return; }
     store({ course: c }); this.clearOthers(); this.begin(c, 1 + Math.floor(Math.random() * 1e6), laneFor(1), 3);
-    const r = newRider(laneFor(0), 1.2); this.rival = { i, r, input: { ...NO_INPUT }, finish: null };
-    this.addOther('rival', RIVALS[i].name, i + 1, r); this.stage.clearRiders(new Set(['me', 'rival']));
+    this.duel = i; this.addCpu('rival', RIVALS[i].name, i + 1, RIVALS[i].skill, 0, 1.2); this.stage.clearRiders(new Set(['me', 'rival']));
   }
+  /** Four on the road without a connection: you and three computer riders. */
+  pack(c: CourseId = save.course) {
+    if (c !== this.course) { store({ course: c }); this.setCourse(c, () => this.pack(c)); return; }
+    const me = { id: 'me', name: cleanName(save.name), look: save.look }, riders = computerRiders([me], MAX_RIDERS);
+    store({ course: c }); this.clearOthers(); this.duel = null; this.grid = [me, ...riders]; this.begin(c, 1 + Math.floor(Math.random() * 1e6), laneFor(3), 3);
+    riders.forEach((p, i) => this.addCpu(p.id, p.name, p.look, cpuSkill(p.id), i)); this.stage.clearRiders(new Set(this.grid.map((p) => p.id)));
+  }
+  private again(c: CourseId = this.course) { if (this.duel === null) this.pack(c); else this.solo(this.duel, c); }
+  private addCpu(id: string, name: string, look: number, skill: number, lane: number, s = 0) { const r = newRider(laneFor(lane), s); this.cpus.push({ id, skill, r, input: { ...NO_INPUT }, finish: null }); this.addOther(id, name, look, r); }
   private addOther(id: string, name: string, look: number, r: Rider) {
     const tag = h('div', {}, name); $('tags').append(tag);
     const o: Other = { id, name, look, r, pose: null, at: 0, finish: null, tag }; this.others.set(id, o); return o;
   }
   private dropOther(id: string) { const o = this.others.get(id); if (!o) return; o.tag.remove(); this.others.delete(id); this.stage.removeRider(id); }
-  private clearOthers() { for (const id of [...this.others.keys()]) this.dropOther(id); this.rival = null; }
+  private clearOthers() { for (const id of [...this.others.keys()]) this.dropOther(id); this.cpus = []; }
 
   // ---- Online ----
   private events = {
     room: (r: RoomState) => {
-      for (const o of [...this.others.values()]) if (this.room && !r.players.some((p) => p.id === o.id)) this.dropOther(o.id);
+      for (const o of [...this.others.values()]) if (this.room && !o.id.startsWith('cpu-') && !r.players.some((p) => p.id === o.id)) this.dropOther(o.id);
+      // Everybody is down: the computer riders still on the road get the time they would have made.
+      if (r.phase === 'lobby' && this.mode === 'done' && this.room?.isHost) for (const q of this.cpus) if (q.finish === null) this.room.cpuDone({ id: q.id, time: (q.finish = this.forecast(q)), points: 0 });
       // While only the countdown changes, update the line of text and leave the buttons alone.
       if (this.mode === 'menu' && r.phase === 'lobby') this.setCourse(r.course);
       const look = JSON.stringify({ ...r, startsIn: r.startsIn !== null }), same = look === this.lobbyLook && $('room-status'); this.lobbyLook = look;
       if (same && this.mode !== 'race' && this.screen === (this.mode === 'menu' ? 'room' : 'result')) { $('room-status').textContent = this.mode === 'menu' ? this.lobbyStatus() : this.nextStatus(); const n = $('room-count'); if (n) n.textContent = String(r.startsIn ?? ''); } else if (this.mode === 'menu') this.show('room'); else if (this.mode === 'done') this.show('result');
       if (this.mode === 'race' && r.phase === 'lobby' && this.finish === null) { this.mode = 'menu'; this.show('room'); }
     },
-    go: (g: { course: CourseId; seed: number; grid: string[]; inMs: number }) => {
+    fill: (players: PlayerInfo[]) => computerRiders(players, MAX_RIDERS),
+    go: (g: Go) => {
       const room = this.room; if (!room) return; const mine = g.grid.indexOf(room.me); if (mine < 0) return;
-      this.clearOthers(); this.grid = room.state.players.slice(); this.begin(g.course, g.seed, laneFor(mine), g.inMs / 1000);
-      g.grid.forEach((id, i) => { const p = this.grid.find((q) => q.id === id); if (p && id !== room.me) this.addOther(id, p.name, p.look, newRider(laneFor(i))); });
+      this.clearOthers(); this.duel = null; this.grid = [...room.state.players, ...g.riders]; this.begin(g.course, g.seed, laneFor(mine), g.inMs / 1000);
+      g.grid.forEach((id, i) => { const p = this.grid.find((q) => q.id === id); if (!p || id === room.me) return; if (room.isHost && g.riders.includes(p)) this.addCpu(id, p.name, p.look, cpuSkill(id), i); else this.addOther(id, p.name, p.look, newRider(laneFor(i))); });
       this.stage.clearRiders(new Set(['me', ...this.others.keys()]));
     },
     pose: (id: string, p: Pose) => { const o = this.others.get(id); if (o && (!o.pose || p[0] >= o.pose[0])) { o.pose = p; } },
     done: (f: Finish) => { if (!this.results.some((x) => x.id === f.id)) this.results.push(f); const o = this.others.get(f.id); if (o) o.finish = f.time; if (this.mode === 'done') this.show('result'); },
     closed: (why: string) => { this.room = null; this.error = why; if (this.mode === 'race' && this.finish === null) { this.hud.place(why); } else this.toMenu(); },
   };
-  private async connect(what: string, make: (R: typeof Room, self: { name: string; look: number }) => Promise<Room>) {
-    this.error = ''; this.busy = what; this.show('busy'); const token = ++this.attempt;
+  private async connect(what: string, make: (R: typeof Room, self: { name: string; look: number }) => Promise<Room>, otherwise?: () => void) {
+    this.error = this.notice = ''; this.busy = what; this.show('busy'); const token = ++this.attempt;
     try {
       const { Room } = await import('./net/room');
       const room = await make(Room, { name: cleanName(save.name), look: save.look });
       if (token !== this.attempt) { room.leave(); return; }
       this.clearOthers(); this.room = room; this.show('room');
-    } catch (e) { if (token === this.attempt) { this.error = (e as Error).message; this.show('menu'); } }
+    } catch (e) { if (token === this.attempt && otherwise) otherwise(); else if (token === this.attempt) { this.error = (e as Error).message; this.show('menu'); } }
   }
   private lobbyLook = ''; private busy = ''; private attempt = 0;
-  quick() { void this.connect('Looking for other riders…', (R, me) => R.quick(this.events, me, save.course)); }
+  /** The main button: a race for four with whoever is there. Without a connection the computer riders step in. */
+  quick() {
+    this.notice = ''; if (!online) { this.pack(); return; }
+    void this.connect('Looking for other riders…', (R, me) => R.quick(this.events, me, save.course), () => { this.notice = 'Could not reach other riders, so you race the computer.'; this.pack(); });
+  }
   create() { void this.connect('Making your room…', (R, me) => R.create(this.events, me, save.course)); }
   join(code: string) { const c = cleanCode(code); if (c.length !== 5) { this.error = 'Room codes have five letters.'; this.show('menu'); return; } void this.connect(`Joining ${c}…`, (R, me) => R.join(this.events, me, c)); }
   leaveRoom() { this.room?.leave(); this.room = null; this.toMenu(); }
@@ -122,17 +142,18 @@ class Game {
     this.sound.calm(); if (this.room) { this.mode = 'menu'; this.hud.big(''); this.show('room'); return; }
     this.mode = 'menu'; this.paused = false; this.clearOthers(); this.hud.big(''); this.hud.place(''); this.t = 0; this.show('menu');
   }
-  next() { if (this.room) { if (this.room.isHost && this.room.state.phase === 'lobby') this.room.start(); else this.toMenu(); } else this.solo(); }
+  next() { if (this.room) { if (this.room.isHost && this.room.state.phase === 'lobby') this.room.start(); else this.toMenu(); } else if (this.duel === null) this.quick(); else this.solo(); }
   pause(on: boolean) { if (this.mode !== 'race') return; this.paused = on; this.controls.clear(); this.show(on ? 'pause' : ''); }
 
   private key(e: KeyboardEvent) {
     this.sound.unlock(); const el = e.target as HTMLElement; if (e.repeat || el.tagName === 'INPUT') return;
     if (e.code === 'KeyM') { this.mute(); return; }
-    if (this.mode === 'race') { if (e.code === 'Escape' || e.code === 'KeyP') this.pause(!this.paused); else if (e.code === 'KeyR' && !this.room) this.solo(this.rival?.i, this.course); }
+    if (this.mode === 'race') { if (e.code === 'Escape' || e.code === 'KeyP') this.pause(!this.paused); else if (e.code === 'KeyR' && !this.room) this.again(); }
     else if (this.mode === 'done' && this.coast > 0.7) {
-      if (e.code === 'Space' && el.tagName !== 'BUTTON') { e.preventDefault(); this.next(); } else if (e.code === 'KeyN' && !this.room) this.solo(undefined, after(this.course)); else if (e.code === 'Escape') this.toMenu();
+      if (e.code === 'Space' && el.tagName !== 'BUTTON') { e.preventDefault(); this.next(); } else if (e.code === 'KeyN' && !this.room) this.onward(); else if (e.code === 'Escape') this.toMenu();
     }
   }
+  private onward() { const c = after(this.course); if (this.duel === null) this.pack(c); else this.solo(undefined, c); }
   mute() { store({ muted: !save.muted }); this.sound.mute = save.muted; if (this.screen) this.show(this.screen); }
 
   // ---- Every frame ----
@@ -160,20 +181,19 @@ class Game {
     const { me, track, traffic, t } = this;
     if (this.finish === null) {
       let draft = 0; for (const o of this.others.values()) { const gap = o.r.s - me.s; if (gap > 1 && gap < 14 && Math.abs(o.r.d - me.d) < 1.1) draft = Math.max(draft, 1 - gap / 16); }
-      const before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro; stepRider(me, this.input, track, STEP, draft);
+      const lap = me.lap, before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro; stepRider(me, this.input, track, STEP, draft);
       if (traffic.hits(me, t)) crashRider(me);
       if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
       this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points(this.scoring.note.times);
       if (me.burning && !lit) { this.sound.ignite(); this.stage.bump(0.35); } if (tank < 1 && me.nitro >= 1) this.sound.full();
-      if (me.s >= track.length) this.crossLine();
+      if (me.lap > lap) this.newLap(); else if (finished(me, track)) this.crossLine();
     } else { // roll out: arms up for the winner, head down for the rest
       this.coast += STEP; const stop = track.end - 130 - me.s; me.v = Math.max(0, damp(me.v, stop > 60 ? 11 : Math.max(0, stop * 0.16), 0.9, STEP));
       me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.boost = damp(me.boost, 0, 6, STEP); me.burning = false; me.crash = 0; me.s += me.v * STEP;
     }
-    const q = this.rival;
-    if (q) {
-      if (q.finish === null) { driveRival(q.r, RIVALS[q.i].skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (q.r.s >= track.length) { q.finish = t; this.others.get('rival')!.finish = t; } }
-      else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, -2.6, 0.6, STEP); }
+    for (const q of this.cpus) {
+      if (q.finish === null) { driveRival(q.r, q.skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (finished(q.r, track)) { q.finish = t; const o = this.others.get(q.id); if (o) o.finish = t; if (this.room) this.room.cpuDone({ id: q.id, time: t, points: 0 }); else this.events.done({ id: q.id, time: t, points: 0 }); } }
+      else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, laneFor(this.cpus.indexOf(q)) * 1.3, 0.6, STEP); }
     }
     if (this.room) for (const o of this.others.values()) this.follow(o);
   }
@@ -182,8 +202,19 @@ class Game {
   private follow(o: Other) {
     const p = o.pose, r = o.r; if (!p) return; const age = Math.min(0.6, Math.max(0, this.t - p[0]));
     const s = p[1] + p[3] * Math.cos(p[4]) * age, d = p[2] + p[3] * Math.sin(p[4]) * age;
-    r.v = p[3]; r.s += r.v * STEP; if (Math.abs(s - r.s) > 12) r.s = s; else r.s = damp(r.s, s, 7, STEP); r.d = damp(r.d, d, 9, STEP);
+    const at = ridden(r, this.track) + p[3] * STEP; r.v = p[3]; placeAt(r, Math.abs(s - at) > 12 ? s : damp(at, s, 7, STEP), this.track); r.d = damp(r.d, d, 9, STEP);
     r.psi = damp(r.psi, p[4], 9, STEP); r.lat = damp(r.lat, p[5], 9, STEP); r.slide = Math.abs(p[6]); if (p[6]) r.slideDir = Math.sign(p[6]); r.tuck = p[7]; r.push = p[8]; r.crash = p[9]; r.boost = clamp01(p[10]);
+  }
+
+  /** The finish time a computer rider is heading for. */
+  private forecast(q: Cpu) {
+    const r = { ...q.r }, i = { ...q.input }; let t = Math.max(0, this.t); const limit = t + 90;
+    while (!finished(r, this.track) && t < limit) { driveRival(r, q.skill, this.track, this.traffic, t, i); stepRider(r, i, this.track, STEP); if (this.traffic.hits(r, t)) crashRider(r); t += STEP; }
+    return t;
+  }
+  private newLap() {
+    const lap = this.me.lap, last = lap === LAPS - 1; this.stage.cut(); this.hud.lap(lap, LAPS, this.t - this.lapAt); this.lapAt = this.t;
+    this.hud.flash(); this.hud.big(last ? 'Final lap' : `Lap ${lap + 1}`); this.sound.lap(last);
   }
 
   private crossLine() {
@@ -191,12 +222,12 @@ class Game {
     const old = save.best[c]; this.record = !old || time < old.time; this.topPoints = !old || this.scoring.points > old.points;
     this.medal = medalFor(this.track, time);
     store({ best: { ...save.best, [c]: { time: Math.min(time, old?.time ?? 1e9), points: Math.max(this.scoring.points, old?.points ?? 0), medal: better(this.medal, old?.medal) } } });
-    let won = true; const q = this.rival;
-    if (q) {
+    let won = true; const q = this.cpus[0];
+    if (this.duel !== null && q) {
       if (q.finish !== null) this.rivalTime = q.finish;
-      else { const r = { ...q.r }, i = { ...q.input }; let t = this.t; while (r.s < this.track.length && t < this.t + 60) { driveRival(r, RIVALS[q.i].skill, this.track, this.traffic, t, i); stepRider(r, i, this.track, STEP); if (this.traffic.hits(r, t)) crashRider(r); t += STEP; } this.rivalTime = t; }
-      won = time < this.rivalTime; if (won) store({ beaten: Math.max(save.beaten, q.i + 1) });
-    }
+      else this.rivalTime = this.forecast(q);
+      won = time < this.rivalTime; if (won) store({ beaten: Math.max(save.beaten, this.duel + 1) });
+    } else if (!this.room && this.cpus.length) { won = !this.results.length; this.results.push({ id: 'me', time, points: this.scoring.points }); for (const c of this.cpus) if (c.finish === null) this.results.push({ id: c.id, time: this.forecast(c), points: 0 }); }
     if (this.room) { won = !this.results.length; this.room.sendDone(time, this.scoring.points); }
     this.sound.finish(won); this.show('result');
   }
@@ -204,7 +235,7 @@ class Game {
 
   private net(dt: number) {
     if (!this.room || this.t < 0) return; this.sendIn -= dt;
-    if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me)); }
+    if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me, ridden(this.me, this.track))); if (this.room.isHost) for (const q of this.cpus) this.room.sendCpu(q.id, packPose(this.t, q.r, ridden(q.r, this.track))); }
   }
 
   private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, end, idle: wait }; }
@@ -212,9 +243,9 @@ class Game {
 
   private draw(dt: number) {
     const { me, stage } = this, rest = [...this.others.values()].map((o) => o.finish), all = [this.finish, ...rest]; stage.placeRider('me', save.look, me, this.motion(me, ending(this.finish, rest)), dt);
-    let ahead = 0;
+    let ahead = 0; const mine = ridden(me, this.track);
     for (const o of this.others.values()) {
-      const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, ending(o.finish, all)), dt); if (o.r.s > me.s || (o.finish !== null && this.finish === null)) ahead++;
+      const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, ending(o.finish, all)), dt); if (ridden(o.r, this.track) > mine || (o.finish !== null && this.finish === null)) ahead++;
       model.root.visible = Math.abs(o.r.s - me.s) < 500 && model.root.position.distanceTo(stage.camera.position) > 2.1; // never fill the whole view
     }
     stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
@@ -223,7 +254,7 @@ class Game {
       const gap = o.r.s - me.s, p = stage.rider(o.id, o.look).headAnchor.getWorldPosition(this.spot).project(stage.camera), on = p.z < 1 && gap > -1.5 && gap < 320 && Math.abs(p.x) < 1.1;
       o.tag.hidden = !on; if (on) { o.tag.style.transform = `translate(${((p.x + 1) / 2) * innerWidth}px, ${((1 - p.y) / 2) * innerHeight}px) translate(-50%, -100%)`; const s = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== s) o.tag.textContent = s; }
     }
-    if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? '' : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
+    if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? this.notice : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
     this.sound.frame({ v: this.t < 0 || (this.paused && !this.room) ? 0 : me.v, tuck: me.tuck, slide: me.crash > 0 ? 0 : me.slide, rough: me.offroad || me.crash > 0, boost: me.boost, push: me.push, riding: this.t >= 0 && !(this.paused && !this.room), muffled: this.paused || me.crash > 0, racing: this.mode === 'race', combo: this.mode === 'race' ? this.scoring.times : 1, car: this.nearestCar() });
   }
 
@@ -254,7 +285,7 @@ class Game {
     const at = $('maps')?.scrollLeft, list = h('div', { class: 'maps', id: 'maps', role: 'group', 'aria-label': 'Choose a road' }, ...COURSE_LIST.map((c) => {
       const b = save.best[c.id];
       return h('button', { type: 'button', id: 'map-' + c.id, 'aria-pressed': cur === c.id, disabled: off, onclick: () => pick(c.id), style: picture(c.id) ? `background-image:url("${picture(c.id)}")` : '' },
-        b?.medal ? h('i', { class: 'medal ' + b.medal, title: `${b.medal} medal` }) : null, h('b', {}, c.name), h('small', {}, b ? `Best ${secs(b.time)} s` : c.place));
+        b?.medal ? h('i', { class: 'medal ' + b.medal, title: `${b.medal} medal` }) : null, h('b', {}, c.name), h('small', {}, b ? `Best ${clock(b.time)}` : c.place));
     }));
     const c = COURSES[cur];
     requestAnimationFrame(() => { if (!list.isConnected || list.scrollWidth <= list.clientWidth) return; if (at !== undefined) list.scrollLeft = at; const e = $('map-' + cur); if (e) list.scrollTo({ left: e.offsetLeft - list.offsetLeft - (list.clientWidth - e.offsetWidth) / 2, behavior: at === undefined ? 'auto' : 'smooth' }); });
@@ -270,13 +301,14 @@ class Game {
   private menu() {
     const r = Math.min(save.beaten, RIVALS.length - 1), rv = RIVALS[r], code = h('input', { id: 'code', maxlength: 5, placeholder: 'Code', 'aria-label': 'Room code', autocomplete: 'off', autocapitalize: 'characters', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.join(code.value); } });
     return h('section', { class: 'screen' },
-      h('h1', {}, 'Sundown Run'), h('p', {}, 'Twelve steep roads, one board, and a bottle of nitro in each hand.'),
+      h('h1', {}, 'Sundown Run'), h('p', {}, `Twelve steep roads, ${LAPS} laps, and a bottle of nitro in each hand.`),
       this.error && h('p', { class: 'error', role: 'alert' }, this.error),
       this.courses((c) => { store({ course: c }); this.setCourse(c); this.show('menu'); }, save.course),
-      h('div', { class: 'row' }, this.btn(`Race ${rv.name}`, () => this.solo(r), 'btn go'), h('p', {}, save.beaten >= RIVALS.length ? 'You have beaten everyone. Go faster.' : `${rv.line}. Rival ${r + 1} of ${RIVALS.length}.`)),
-      online ? h('h2', {}, 'Race other people') : null,
-      online ? h('div', { class: 'row' }, this.btn('Quick race', () => this.quick()), this.btn('Make a room', () => this.create()), h('p', {}, `Up to ${MAX_RIDERS} riders. Starts in ${JOIN_SECS} seconds.`)) : h('p', {}, 'This is the solo preview. Online racing works in the full version.'),
-      online ? h('div', { class: 'row' }, code, this.btn('Join', () => this.join(code.value))) : null,
+      h('div', { class: 'row' }, this.btn('Race now', () => this.quick(), 'btn go'), h('p', {}, online ? `Joins you with anyone who wants to race, up to ${MAX_RIDERS} riders. Computer riders take the empty places.` : 'You against three computer riders. Racing other people works in the full version.')),
+      online ? h('h2', {}, 'Race your friends') : null,
+      online ? h('div', { class: 'row' }, this.btn('Make a room', () => this.create()), code, this.btn('Join', () => this.join(code.value))) : null,
+      h('h2', {}, 'One against one'),
+      h('div', { class: 'row' }, this.btn(`Race ${rv.name}`, () => this.solo(r)), h('p', {}, save.beaten >= RIVALS.length ? 'You have beaten everyone. Go faster.' : `${rv.line}. Rival ${r + 1} of ${RIVALS.length}.`)),
       h('div', { class: 'row', style: 'align-items:end;gap:18px' },
         h('label', {}, 'Your name', h('input', { id: 'name', maxlength: 14, value: save.name, placeholder: 'Rider', autocomplete: 'off', oninput: (e: Event) => store({ name: (e.target as HTMLInputElement).value }) })),
         h('label', {}, 'Rider', h('div', { class: 'shirts' }, ...LOOKS.map((l, i) => h('button', { type: 'button', style: `background:linear-gradient(${l.shirt} 62%,${l.stripe} 62%)`, 'aria-label': `Rider ${i + 1}`, 'aria-pressed': save.look === i, onclick: () => { store({ look: i }); this.stage.removeRider('me'); this.show('menu'); } }))))),
@@ -313,31 +345,37 @@ class Game {
     return h('section', { class: 'screen' }, st.open ? h('h1', {}, 'Public race') : h('div', {}, h('p', {}, 'Room code'), h('div', { class: 'codebig' }, st.code)),
       !st.open && h('div', { class: 'row' }, share),
       this.courses((c) => { room.setCourse(c); store({ course: c }); }, st.course, !host || st.phase !== 'lobby'),
-      h('ul', { class: 'riders' }, ...st.players.map((p) => h('li', {}, h('i', { style: `background:${LOOKS[p.look].shirt}` }), h('span', {}, p.name), h('small', {}, [p.id === room.me ? 'you' : '', p.id === st.host ? 'host' : ''].filter(Boolean).join(', ')))), ...Array.from({ length: MAX_RIDERS - st.players.length }, () => h('li', { class: 'free' }, h('i'), h('span', {}, 'Free place')))),
+      h('ul', { class: 'riders' }, ...st.players.map((p) => h('li', {}, h('i', { style: `background:${LOOKS[p.look].shirt}` }), h('span', {}, p.name), h('small', {}, [p.id === room.me ? 'you' : '', p.id === st.host ? 'host' : ''].filter(Boolean).join(', ')))), ...Array.from({ length: MAX_RIDERS - st.players.length }, () => h('li', { class: 'free' }, h('i'), h('span', {}, 'Free place'), st.open && h('small', {}, 'or a computer rider')))),
       h('div', { class: 'joining' }, st.startsIn !== null && h('b', { id: 'room-count' }, String(st.startsIn)), h('p', { role: 'status', id: 'room-status' }, this.lobbyStatus())), h('div', { class: 'row' }, host && this.btn(st.startsIn !== null ? 'Start now' : 'Start', () => room.start(), 'btn go', { disabled: st.phase !== 'lobby' }), this.btn('Leave', () => this.leaveRoom())), h('div', { class: 'grow' }), this.keys());
   }
   private pauseMenu() {
-    return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.solo(this.rival?.i, this.course)), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
+    return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.again()), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
       h('div', { class: 'row' }, ...this.volumes()), h('p', {}, `Playing: ${this.sound.title}`));
   }
+  private board(list: Finish[], me: string) { return h('ol', { class: 'board' }, ...list.map((f, i) => h('li', { class: f.id === me ? 'me' : '' }, h('span', {}, String(i + 1)), h('span', {}, this.grid.find((p) => p.id === f.id)?.name ?? 'Rider'), h('span', {}, clock(f.time, 2)), h('span', {}, f.points ? f.points.toLocaleString('en-US') : '')))); }
   private result() {
     const time = this.finish ?? 0, goal = medalTimes(this.track), next = this.medal === 'gold' ? null : this.medal === 'silver' ? 0 : this.medal === 'bronze' ? 1 : 2;
-    const stats = h('div', { class: 'stats' }, h('div', { class: 'won' }, h('i', { class: 'medal big ' + (this.medal ?? 'none') }), h('span', {}, this.medal ? `${this.medal[0].toUpperCase() + this.medal.slice(1)} medal` : 'No medal yet', h('small', {}, next === null ? 'the best there is' : `${['gold', 'silver', 'bronze'][next]} at ${secs(goal[next])} s`))),
-      h('div', {}, `${secs(time)} s`, h('small', { class: this.record ? 'new' : '' }, this.record ? 'your best time' : `best ${secs(save.best[this.course]?.time ?? time)}`)),
+    const stats = h('div', { class: 'stats' }, h('div', { class: 'won' }, h('i', { class: 'medal big ' + (this.medal ?? 'none') }), h('span', {}, this.medal ? `${this.medal[0].toUpperCase() + this.medal.slice(1)} medal` : 'No medal yet', h('small', {}, next === null ? 'the best there is' : `${['gold', 'silver', 'bronze'][next]} at ${clock(goal[next])}`))),
+      h('div', {}, clock(time), h('small', { class: this.record ? 'new' : '' }, this.record ? 'your best time' : `best ${clock(save.best[this.course]?.time ?? time)}`)),
       h('div', {}, Math.round(this.scoring.points).toLocaleString('en-US'), h('small', { class: this.topPoints ? 'new' : '' }, this.topPoints ? 'points, your most' : 'points')),
       h('div', {}, `${Math.round(this.scoring.topSpeed)} mph`, h('small', {}, 'top speed')),
       this.scoring.bestCombo > 1 && h('div', {}, `×${this.scoring.bestCombo}`, h('small', {}, 'best combo')));
     if (this.room) {
-      const room = this.room, st = room.state, list = this.results.slice().sort((a, b) => a.time - b.time), place = list.findIndex((f) => f.id === room.me) + 1, name = (id: string) => this.grid.find((p) => p.id === id)?.name ?? 'Rider', ready = st.phase === 'lobby';
+      const room = this.room, st = room.state, list = this.results.slice().sort((a, b) => a.time - b.time), place = list.findIndex((f) => f.id === room.me) + 1, ready = st.phase === 'lobby';
       return h('section', { class: 'screen result' }, h('h1', {}, this.grid.length > 1 && place === 1 ? 'You won' : this.grid.length > 1 && place ? `You came ${ordinal(place)}` : 'Finished'), stats,
-        h('ol', { class: 'board' }, ...list.map((f, i) => h('li', { class: f.id === room.me ? 'me' : '' }, h('span', {}, String(i + 1)), h('span', {}, name(f.id)), h('span', {}, `${f.time.toFixed(2)} s`), h('span', {}, f.points.toLocaleString('en-US'))))),
+        this.board(list, room.me),
         h('p', { role: 'status', id: 'room-status' }, this.nextStatus()),
         h('div', { class: 'row' }, room.isHost && this.btn(st.startsIn !== null ? 'Start now' : 'Next ride', () => room.start(), 'btn go', { disabled: !ready }), this.btn('Room', () => this.toMenu()), this.btn('Leave', () => this.leaveRoom())));
     }
-    if (!this.rival) return h('section', { class: 'screen result' }, h('h1', {}, 'Finished'), h('p', {}, 'The host left, so this ride has no final standings.'), stats, h('div', { class: 'row' }, this.btn('Menu', () => this.toMenu(), 'btn go')));
-    const rv = RIVALS[this.rival?.i ?? 0], gap = this.rivalTime - time, won = gap > 0, more = won && (this.rival?.i ?? 0) + 1 < RIVALS.length;
+    if (this.duel === null && this.results.some((f) => f.id === 'me')) {
+      const list = this.results.slice().sort((a, b) => a.time - b.time), place = list.findIndex((f) => f.id === 'me') + 1;
+      return h('section', { class: 'screen result' }, h('h1', {}, place === 1 ? 'You won' : `You came ${ordinal(place)}`), this.notice && h('p', {}, this.notice), stats, this.board(list, 'me'),
+        h('div', { class: 'row' }, this.btn('Race again', () => this.quick(), 'btn go'), this.btn(COURSES[after(this.course)].name, () => this.onward()), this.btn('Menu', () => this.toMenu())));
+    }
+    if (this.duel === null) return h('section', { class: 'screen result' }, h('h1', {}, 'Finished'), h('p', {}, 'The host left, so this ride has no final standings.'), stats, h('div', { class: 'row' }, this.btn('Menu', () => this.toMenu(), 'btn go')));
+    const rv = RIVALS[this.duel], gap = this.rivalTime - time, won = gap > 0, more = won && this.duel + 1 < RIVALS.length;
     return h('section', { class: 'screen result' }, h('div', {}, h('h1', {}, won ? `You beat ${rv.name}` : `${rv.name} beat you`), h('p', { style: 'font-size:21px;margin-top:6px' }, `by ${secs(Math.abs(gap))} s`)), stats,
-      h('div', { class: 'row' }, this.btn(more ? `Race ${RIVALS[(this.rival?.i ?? 0) + 1].name}` : 'Next ride', () => this.solo(), 'btn go'), this.btn(COURSES[after(this.course)].name, () => this.solo(undefined, after(this.course))), this.btn('Menu', () => this.toMenu())),
+      h('div', { class: 'row' }, this.btn(more ? `Race ${RIVALS[this.duel + 1].name}` : 'Next ride', () => this.solo(), 'btn go'), this.btn(COURSES[after(this.course)].name, () => this.solo(undefined, after(this.course))), this.btn('Menu', () => this.toMenu())),
       h('div', { class: 'keys' }, h('span', {}, h('kbd', {}, 'space'), 'next ride'), h('span', {}, h('kbd', {}, 'N'), COURSES[after(this.course)].name.toLowerCase())));
   }
   start() {

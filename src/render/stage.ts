@@ -135,6 +135,8 @@ export class Stage {
     return model;
   }
 
+  /** The view jumps: do not glide or smear across. */
+  cut() { this.cam.ready = false; }
   bump(k: number) { this.shake = Math.max(this.shake, k); }
 
   /** Low chase camera that swings with the rider. */

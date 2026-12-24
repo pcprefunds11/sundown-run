@@ -23,10 +23,13 @@ export class Sound {
 
   /** Browsers only allow sound after a tap or key press. */
   unlock() {
+    this.audible();
     if (this.ctx) { if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume(); return; }
     const c = (this.ctx = new AudioContext({ latencyHint: 'interactive' })), gain = (v: number, to: AudioNode) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
-    const limit = c.createDynamicsCompressor(); limit.threshold.value = -10; limit.knee.value = 8; limit.ratio.value = 8; limit.attack.value = 0.004; limit.release.value = 0.18; limit.connect(c.destination);
-    this.master = gain(this.muted ? 0 : 1, limit); this.out = gain(this.vol.fx, this.master); this.air = gain(1, this.out); this.kit = makeKit(c); this.music = new Music(c, gain(this.vol.music * MUSIC, this.master), this.kit);
+    const limit = c.createDynamicsCompressor(); limit.threshold.value = -10; limit.knee.value = 8; limit.ratio.value = 8; limit.attack.value = 0.004; limit.release.value = 0.18; 
+    // The very loudest moments are rounded off instead of crackling. It works on signals up to twice full scale, so they go in at half.
+    const soft = c.createWaveShaper(), curve = new Float32Array(2049); for (let i = 0; i <= 2048; i++) { const x = (i / 1024 - 1) * 2, a = Math.abs(x); curve[i] = Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.36 * Math.tanh((a - 0.6) / 0.36)); } soft.curve = curve; soft.connect(c.destination); limit.connect(gain(0.45, soft));
+    this.master = gain(this.muted ? 0 : 1, limit); this.out = gain(this.vol.fx * FX, this.master); this.air = gain(1, this.out); this.kit = makeKit(c); this.music = new Music(c, gain(this.vol.music * MUSIC, this.master), this.kit);
     this.wind = this.layer('bandpass', 500, 0.6, -0.55); this.gust = this.layer('bandpass', 700, 0.7, 0.55); this.roll = this.layer('lowpass', 160, 1.2); this.tar = this.layer('bandpass', 2300, 0.5); this.skid = this.layer('bandpass', 1500, 1.6); this.squeal = this.layer('bandpass', 980, 14); this.cloth = this.layer('bandpass', 620, 0.8); this.jet = this.layer('bandpass', 700, 0.8); this.carAir = this.layer('bandpass', 260, 0.7);
     // The shirt beats in the wind: a fast, uneven flutter.
     for (const [f, k] of [[13, 0.5], [21.7, 0.4]]) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.value = 0; o.connect(g); g.connect(this.cloth.g.gain); o.start(); this.flutter.push({ g, k }); }
@@ -34,6 +37,18 @@ export class Sound {
     this.last = c.currentTime; this.scenery(this.place);
     if (this.stage) { this.drop(this.stage.drop, this.stage.secs - (performance.now() - this.stagedAt) / 1000); this.stage = null; } else this.music.calm(this.place);
   }
+  /**
+   * iPhones silence web pages while the ring switch is off, unless the page says it plays music.
+   * Older ones only believe a page that really has an audio element running.
+   */
+  private audible() {
+    const s = (navigator as { audioSession?: { type: string } }).audioSession, want = this.muted ? 'ambient' : 'playback';
+    if (s) { try { if (s.type !== want) s.type = want; } catch { /* not allowed here */ } return; }
+    if (!/iP(hone|ad|od)/.test(navigator.userAgent)) return;
+    if (!this.hush) { const a = (this.hush = new Audio(silence())); a.loop = true; a.setAttribute('playsinline', ''); }
+    if (this.muted) this.hush.pause(); else if (this.hush.paused) void this.hush.play().catch(() => {});
+  }
+  private hush: HTMLAudioElement | null = null;
   private stagedAt = 0; private flutter: { g: GainNode; k: number }[] = [];
   private layer(type: BiquadFilterType, f: number, q: number, side = 0, to: AudioNode = this.out): Layer {
     const c = this.ctx!, s = c.createBufferSource(), flt = c.createBiquadFilter(), g = c.createGain(), pan = c.createStereoPanner(); s.buffer = this.kit.noise; s.loop = true; flt.type = type; flt.frequency.value = f; flt.Q.value = q; g.gain.value = 0; pan.pan.value = side;
@@ -41,11 +56,11 @@ export class Sound {
   }
 
   // ---- Volume ----
-  set mute(m: boolean) { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 1, this.ctx.currentTime, 0.05); }
-  volume(music: number, fx: number) { this.vol = { music, fx }; if (!this.ctx) return; const t = this.ctx.currentTime; this.music.out.gain.setTargetAtTime(music * MUSIC, t, 0.05); this.out.gain.setTargetAtTime(fx, t, 0.05); }
+  set mute(m: boolean) { this.muted = m; this.audible(); if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 1, this.ctx.currentTime, 0.05); }
+  volume(music: number, fx: number) { this.vol = { music, fx }; if (!this.ctx) return; const t = this.ctx.currentTime; this.music.out.gain.setTargetAtTime(music * MUSIC, t, 0.05); this.out.gain.setTargetAtTime(fx * FX, t, 0.05); }
   get title() { return SONGS[this.place].title; }
   /** Silent while the page is out of sight. */
-  sleep(hidden: boolean) { if (this.ctx) void (hidden ? this.ctx.suspend() : this.ctx.resume()); }
+  sleep(hidden: boolean) { if (hidden) this.hush?.pause(); else if (this.hush && !this.muted) void this.hush.play().catch(() => {}); if (this.ctx) void (hidden ? this.ctx.suspend() : this.ctx.resume()); }
 
   // ---- Where you are ----
   at(c: CourseId) { if (c === this.place) return; this.place = c; if (this.ctx) this.scenery(c); }
@@ -77,7 +92,7 @@ export class Sound {
     const set = (l: Layer, g: number, f: number) => { l.g.gain.setTargetAtTime(Math.max(0, g), t, 0.07); l.flt.frequency.setTargetAtTime(f, t, 0.09); };
     this.music.frame({ racing: r.racing, speed: r.v, boost: r.boost, muffled: r.muffled, combo: r.combo }); this.birds(dt, 1 - k * 0.6);
     const blow = k * k * 0.34 * (1 - r.tuck * 0.35) + 0.012; set(this.wind, blow * (1 + wob * 0.3), 320 + k * 900 + wob * 90); set(this.gust, blow * 0.8 * (1 - wob * 0.35), 460 + k * 1100 - wob * 120);
-    set(this.roll, on * k * 0.5 * (r.rough ? 1.7 : 1) * (1 - r.slide * 0.5), 90 + k * 230); set(this.tar, on * k * (r.rough ? 0.2 : 0.075), r.rough ? 1300 : 1900 + k * 1700);
+    set(this.roll, on * k * 0.5 * (r.rough ? 1.7 : 1) * (1 - r.slide * 0.5), 90 + k * 230); set(this.tar, on * k * (r.rough ? 0.24 : 0.12), r.rough ? 1300 : 1900 + k * 1700);
     const bite = on * r.slide * clamp01(r.v / 14); set(this.skid, bite * 0.27, 900 + r.v * 34); set(this.squeal, bite * 0.75 * (0.7 + 0.3 * Math.sin(t * 23)), 760 + r.v * 13 + 60 * Math.sin(t * 31));
     const flap = on * k * k * (1 - r.tuck * 0.55) * 0.11; set(this.cloth, flap, 480 + k * 420); for (const f of this.flutter) f.g.gain.setTargetAtTime(flap * f.k, t, 0.07);
     set(this.jet, on * r.boost * 0.42, 420 + r.boost * 900); if (this.lit && r.boost < 0.4) { this.burst(1800, 300, 0.35, 0.16); this.lit = false; } else if (r.boost > 0.7) this.lit = true;
@@ -107,10 +122,12 @@ export class Sound {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + Math.min(0.012, len * 0.2)); g.gain.exponentialRampToValueAtTime(0.0006, t + len); s.connect(b).connect(g).connect(p).connect(this.out); s.start(t, Math.random() * 2, len + 0.02);
   }
   /** A note of the tune that is playing, so rewards always fit the music. */
-  private note(step: number) { return hz(pitchOf(this.music.playing, step) + (this.music.playing.key < 60 ? 24 : 12)); }
+  private note(step: number) { return hz(pitchOf(this.music.playing, step) + this.music.lift + (this.music.playing.key < 60 ? 24 : 12)); }
   click() { this.tone(1150, 0.05, 0.06); this.burst(2600, 1500, 0.03, 0.06); }
   count() { if (!this.ctx) return; this.tone(this.note(0) / 2, 0.22, 0.2); this.burst(1800, 900, 0.05, 0.12); }
   go() { if (!this.ctx) return; for (const s of [0, 2, 4, 7]) this.tone(this.note(s), 0.7, 0.09); this.burst(3000, 700, 0.5, 0.12); }
+  /** Over the line and back to the top. The band goes up a gear for the last lap. */
+  lap(last: boolean) { if (!this.ctx) return; this.burst(300, 5200, 0.55, 0.4); this.sweep(90, 40, 0.7, 0.5); this.crowd(last ? 0.9 : 0.55); (last ? [0, 4, 7, 9, 11] : [0, 4, 7]).forEach((s, i) => this.tone(this.note(s), 0.5, 0.1, i * 0.07)); if (last) this.music.lastLap(); }
   /** Climbs with the combo. */
   points(combo: number) { if (!this.ctx) return; const s = [0, 2, 4, 7, 9][combo - 1] ?? 0; this.tone(this.note(s), 0.14, 0.09); this.tone(this.note(s + 4), 0.3, 0.08, 0.07); if (combo > 2) this.tone(this.note(s + 7), 0.4, 0.06, 0.14); }
   ignite() { this.sweep(150, 42, 0.5, 0.42); this.burst(500, 3800, 0.38, 0.4); this.sweep(420, 1500, 0.45, 0.03, 0.03, 0, 'sawtooth'); }
@@ -126,4 +143,10 @@ export class Sound {
   }
 }
 /** At full music volume the band still leaves room for the road. */
-const MUSIC = 0.62;
+const MUSIC = 1, FX = 1.6;
+/** A fifth of a second of nothing, as a sound file. */
+function silence() {
+  const n = 1600, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), put = (at: number, s: string) => [...s].forEach((c, i) => (b[at + i] = c.charCodeAt(0)));
+  put(0, 'RIFF'); v.setUint32(4, 36 + n, true); put(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); put(36, 'data'); v.setUint32(40, n, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}

@@ -2,18 +2,22 @@ import { MPH, TUNE, type Rider } from '../game/physics';
 import type { Scoring } from '../game/scoring';
 import type { Track } from '../core/track';
 import type { Traffic } from '../game/traffic';
-import { $, secs } from './dom';
+import { $, clock } from './dom';
 
 export class Hud {
   private g = $<HTMLCanvasElement>('map').getContext('2d')!; private last: Record<string, string> = {}; private bigTimer = 0; private fuel = -1; private mode = '';
   show(on: boolean) { $('hud').hidden = !on; if (!on) { $('lines').classList.remove('on'); this.mode = ''; } }
   private text(id: string, s: string) { if (this.last[id] !== s) { this.last[id] = s; $(id).textContent = s; } }
-  best(t: number | undefined) { this.text('best', t ? `best ${secs(t)}` : ''); }
+  best(t: number | undefined) { this.text('best', t ? `best ${clock(t)}` : ''); }
   place(s: string) { this.text('place', s); }
   big(s: string, hold = false) { const e = $('big'); clearTimeout(this.bigTimer); e.textContent = s; e.classList.remove('pop'); if (!s) return; void e.offsetWidth; if (!hold) { e.classList.add('pop'); this.bigTimer = window.setTimeout(() => (e.textContent = ''), 820); } }
 
+  lap(n: number, of: number, last?: number) { this.text('lap', `Lap ${n + 1} of ${of}`); this.text('lap-time', last ? `last lap ${clock(last)}` : ''); }
+  /** A burst of sunlight hides the jump back to the top. */
+  flash() { const e = $('flash'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
+
   update(r: Rider, sc: Scoring, t: number) {
-    this.text('time', secs(Math.max(0, t))); this.text('mph', String(Math.round(r.v * MPH)));
+    this.text('time', clock(Math.max(0, t))); this.text('mph', String(Math.round(r.v * MPH)));
     this.text('score', Math.round(sc.points).toLocaleString('en-US')); this.text('times', sc.times > 1 ? `×${sc.times}` : '');
     const fuel = Math.round(r.nitro * 100), mode = r.burning ? 'burn' : r.nitro >= 0.995 ? 'full' : r.nitro >= TUNE.boostMin ? 'some' : 'low';
     if (fuel !== this.fuel) { this.fuel = fuel; $('fuel').style.transform = `scaleX(${fuel / 100})`; $('t-nitro').style.setProperty('--n', fuel + '%'); }
