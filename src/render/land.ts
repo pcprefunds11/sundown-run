@@ -23,9 +23,21 @@ export class Land {
     return this.profile(s, d, 0, p.x, p.z);
   }
 
+  private m = { s: 0, y: 0 };
+  /** Place along the road and road height, averaged over all stretches about equally near. */
+  private around(x: number, z: number) {
+    const t = this.track, D = this.near; let best = Infinity, k = 0, sum = 0, s = 0, y = 0;
+    for (let i = 0; i < t.n; i += 12) { const v = Math.hypot(x - t.x[i], z - t.z[i]); D[k++] = v; if (v < best) best = v; }
+    for (let i = 0; i < k; i++) { const far = D[i] - best; if (far > 130) continue; const w = Math.exp(-far / 16); sum += w; s += w * (i * 12 - LEAD_IN); y += w * t.y[i * 12]; }
+    this.m.s = s / sum; this.m.y = y / sum; return this.m;
+  }
+  private near = new Float64Array(1024);
+
   private profile(s: number, d: number, over: number, x: number, z: number) {
-    const T = this.theme, t = this.track, y = t.frame(s).y, e = Math.abs(d) - EDGE;
+    const T = this.theme, t = this.track, e = Math.abs(d) - EDGE; let y = t.frame(s).y;
     if (e <= 0 && !over) return y - 0.07;
+    // Between two bends the nearest stretch changes abruptly. Averaging them there keeps the hills free of steps.
+    const mix = smoothstep(22, 75, e); if (mix && !over) { const a = this.around(x, z); s = lerp(s, a.s, mix); y = lerp(y, a.y, mix); }
     const side = d < 0 ? T.left : T.right, shelf = side.shelf ?? 0, u = Math.max(0, e - shelf);
     const n = fbm2(x * 0.021, z * 0.021, 4) - 0.5, fine = fbm2(x * 0.14, z * 0.14, 3) - 0.5;
     const bump = fine * 1.3 * clamp01((shelf ? u : e) / 9) + n * 9 * clamp01((u - 3) / 30);

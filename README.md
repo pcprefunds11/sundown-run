@@ -21,7 +21,6 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 - **Riders:** eight to choose from.
 - **Music:** every map has its own easy-going tune, with local colour such as bamboo flute in Bandarban and dotara and tabla in Chattogram. The beat lands on "Go" and opens up with speed and nitro.
 - **Sound:** wind, wheels, slides, flapping cloth, passing cars with horns, crowd, and the sea, rain, wind or birds of each place. Music and effects have their own volume.
-
 - **Graphics:** Automatic starts on High, on phones too, and lowers itself only when the device cannot keep up: first the resolution, then contact shading, then Medium or Low. Devices that report 4 GB of memory or less start on Medium. You can also pick a setting in the menu.
 
 | Map | Place | What to expect |
