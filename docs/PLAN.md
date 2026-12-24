@@ -14,6 +14,7 @@ Reference: a browser downhill longboard game seen in a short screen recording. S
 9. Hand nitro that refills while riding, combos, medals, choice of eight riders, picture map menu
 10. All roads rebuilt as steep, winding descents; loose clothes that billow and flap in the wind; crisper shadows and road
 11. Twelve original tunes that follow the ride, a full set of sound effects, separate volumes
+12. Online races for up to 4, with 10 seconds to join
 
 ## Next, in suggested order
 1. Tune handling and graphics from play on real phones

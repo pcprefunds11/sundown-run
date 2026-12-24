@@ -104,6 +104,10 @@ ol.board .me { color: #ffb56e; }
 ul.riders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 19px; font-weight: 600; }
 ul.riders li { display: flex; align-items: center; gap: 11px; }
 ul.riders i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); }
+ul.riders .free { color: var(--soft); font-weight: 500; }
+ul.riders .free i { border-style: dashed; background: none; }
+.joining { display: flex; align-items: center; gap: 14px; min-height: 62px; }
+#room-count { font: 700 62px/1 'Barlow Condensed', sans-serif; color: var(--sun); min-width: 54px; font-variant-numeric: tabular-nums; }
 ul.riders small { color: var(--soft); font-weight: 500; font-size: 15px; }
 .codebig { font: 700 62px/1 'Barlow Condensed', sans-serif; letter-spacing: .08em; user-select: all; -webkit-user-select: all; }
 kbd { font: 600 15px Barlow, sans-serif; background: rgba(9,13,21,.6); border: 1px solid rgba(255,255,255,.28); border-radius: 5px; padding: 2px 8px; margin-right: 5px; }

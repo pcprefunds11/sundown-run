@@ -1,6 +1,6 @@
 # Sundown Run
 
-Downhill longboard racing in the browser. Tuck for speed, slide into the bends, fire the nitro in your hands, dodge traffic, and race up to 8 people online on twelve roads around the world. Works on phones and computers with nothing to install.
+Downhill longboard racing in the browser. Tuck for speed, slide into the bends, fire the nitro in your hands, dodge traffic, and race up to 4 people online on twelve roads around the world. Works on phones and computers with nothing to install.
 
 ## Play
 
@@ -13,7 +13,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 | Restart / pause / sound | R / Esc / M | pause button | |
 
 - **Solo:** four rivals. Beat one to unlock the next.
-- **Online:** *Quick race* finds a public room and starts by itself with two riders. *Make a room* gives a code and link for friends.
+- **Online:** up to 4 riders. *Quick race* finds a public room, or opens one, and gives others 10 seconds to join. It starts sooner when all four places are taken, and otherwise with whoever is there. *Make a room* gives a code and link for friends; the same 10 seconds begin when the host presses Start.
 - **Roads:** every map is a real downhill: about 28% steep on average, always winding, never flat.
 - **Nitro:** a full tank burns for about 3 seconds and refills by itself in about 20 seconds of riding. Slides and close passes fill it sooner.
 - **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.

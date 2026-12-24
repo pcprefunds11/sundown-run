@@ -1,11 +1,10 @@
 import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
 import type { CourseId } from '../core/courses';
-import { MAX_RIDERS, PROTOCOL, SEND_HZ, cleanCourse, cleanLook, cleanName, newCode, readPose, type Finish, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
+import { JOIN_SECS, MAX_RIDERS, PROTOCOL, SEND_HZ, cleanCourse, cleanLook, cleanName, countdown, newCode, readPose, type Finish, type PlayerInfo, type Pose, type RoomState, type ToGuest, type ToHost } from './protocol';
 
 const PREFIX = `sundown-run-v${PROTOCOL}-`;
 const OPEN_ROOMS = 6;
 const START_DELAY = 4200;
-const OPEN_WAIT = 12;
 
 export interface RoomEvents {
   room(r: RoomState): void;
@@ -142,21 +141,25 @@ export class Room {
     this.ev.room(this.state);
   }
 
-  private clock = 0;
+  private clock = 0; private raced = false;
   private tick() {
     if (this.state.phase === 'racing') { if (Object.keys(this.poses).length) this.broadcast({ k: 'poses', all: this.poses }); return; }
-    // Public rooms start by themselves once two riders are there.
-    if (!this.state.open) return;
-    if (this.state.players.length < 2) { if (this.state.startsIn !== null) { this.state.startsIn = null; this.publish(); } return; }
-    if (this.state.startsIn === null) { this.state.startsIn = OPEN_WAIT; this.clock = performance.now(); this.publish(); return; }
-    if (performance.now() - this.clock >= 1000) { this.clock += 1000; this.state.startsIn--; if (this.state.startsIn <= 0) this.start(); else this.publish(); }
+    const was = this.state.startsIn, now = countdown(was, { open: this.state.open, riders: this.state.players.length, raced: this.raced });
+    if (now !== was) { this.state.startsIn = now; this.clock = performance.now(); this.publish(); return; }
+    if (now === null || performance.now() - this.clock < 1000) return;
+    this.clock += 1000; this.state.startsIn = now - 1; if (this.state.startsIn <= 0) this.go(); else this.publish();
   }
 
   // ---- used by the game ----
   setCourse(c: CourseId) { if (this.isHost && this.state.phase === 'lobby') { this.state.course = c; this.publish(); } }
+  /** The host's Start: gives friends time to join. Pressed again, or with every place taken, it starts at once. */
   start() {
     if (!this.isHost || this.state.phase !== 'lobby') return;
-    this.state.phase = 'racing'; this.state.startsIn = null; this.poses = {};
+    if (this.state.startsIn !== null || this.state.players.length >= MAX_RIDERS) { this.go(); return; }
+    this.state.startsIn = JOIN_SECS; this.clock = performance.now(); this.publish();
+  }
+  private go() {
+    this.raced = true; this.state.phase = 'racing'; this.state.startsIn = null; this.poses = {};
     const grid = this.state.players.map((p) => p.id); this.racing = new Set(grid); this.publish();
     const go = { course: this.state.course, seed: Math.floor(Math.random() * 1e6), grid, inMs: START_DELAY };
     this.broadcast({ k: 'go', ...go }); this.ev.go(go);

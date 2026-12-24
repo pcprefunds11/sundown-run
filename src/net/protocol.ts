@@ -1,8 +1,12 @@
 import { COURSE_LIST, isCourse, type CourseId } from '../core/courses';
 import type { Rider } from '../game/physics';
 
-export const PROTOCOL = 3;
-export const MAX_RIDERS = 8;
+export const PROTOCOL = 4;
+export const MAX_RIDERS = 4;
+/** Seconds others can join before a race starts. */
+export const JOIN_SECS = 10;
+/** Once every place is taken there is nobody left to wait for. */
+export const FULL_SECS = 3;
 export const SEND_HZ = 15;
 
 export interface PlayerInfo { id: string; name: string; look: number }
@@ -43,6 +47,18 @@ export function cleanName(x: unknown) {
 export const cleanLook = (x: unknown) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 8 ? x : 0);
 
 export const cleanCourse = (x: unknown): CourseId => (isCourse(x) ? x : COURSE_LIST[0].id);
+
+/**
+ * What the countdown should show now, given what it shows (null = not running).
+ * After a race the full time always runs, so everybody can read the results.
+ * Public rooms count as soon as they open, then after each race while somebody
+ * is there to race. Friends' rooms count once the host presses Start.
+ */
+export function countdown(now: number | null, r: { open: boolean; riders: number; raced: boolean }): number | null {
+  const wanted = r.open ? r.riders > 1 || !r.raced : now !== null;
+  if (!wanted) return null;
+  return Math.min(now ?? JOIN_SECS, r.riders >= MAX_RIDERS && !r.raced ? FULL_SECS : JOIN_SECS);
+}
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const newCode = (rand = Math.random) => Array.from({ length: 5 }, () => LETTERS[Math.floor(rand() * LETTERS.length)]).join('');

@@ -14,7 +14,7 @@ import { better, medalFor, medalTimes, type Medal } from './game/medals';
 import { Scoring, parTime } from './game/scoring';
 import { Traffic } from './game/traffic';
 import type { Room } from './net/room';
-import { cleanCode, cleanName, packPose, type Finish, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
+import { JOIN_SECS, MAX_RIDERS, cleanCode, cleanName, packPose, type Finish, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
 import { loadAssets } from './render/assets';
 import { LOOKS } from './render/riderModel';
 import { Stage, type Quality } from './render/stage';
@@ -86,15 +86,14 @@ class Game {
       for (const o of [...this.others.values()]) if (this.room && !r.players.some((p) => p.id === o.id)) this.dropOther(o.id);
       // While only the countdown changes, update the line of text and leave the buttons alone.
       if (this.mode === 'menu' && r.phase === 'lobby') this.setCourse(r.course);
-      const look = JSON.stringify({ ...r, startsIn: 0 }), same = look === this.lobbyLook && this.screen === 'room' && $('room-status'); this.lobbyLook = look;
-      if (this.mode === 'menu' && same) $('room-status').textContent = this.lobbyStatus(); else if (this.mode === 'menu') this.show('room'); else if (this.mode === 'done') this.show('result');
+      const look = JSON.stringify({ ...r, startsIn: r.startsIn !== null }), same = look === this.lobbyLook && $('room-status'); this.lobbyLook = look;
+      if (same && this.mode !== 'race' && this.screen === (this.mode === 'menu' ? 'room' : 'result')) { $('room-status').textContent = this.mode === 'menu' ? this.lobbyStatus() : this.nextStatus(); const n = $('room-count'); if (n) n.textContent = String(r.startsIn ?? ''); } else if (this.mode === 'menu') this.show('room'); else if (this.mode === 'done') this.show('result');
       if (this.mode === 'race' && r.phase === 'lobby' && this.finish === null) { this.mode = 'menu'; this.show('room'); }
     },
     go: (g: { course: CourseId; seed: number; grid: string[]; inMs: number }) => {
       const room = this.room; if (!room) return; const mine = g.grid.indexOf(room.me); if (mine < 0) return;
       this.clearOthers(); this.grid = room.state.players.slice(); this.begin(g.course, g.seed, laneFor(mine), g.inMs / 1000);
-      this.me.s = -Math.floor(mine / 4) * 2.4;
-      g.grid.forEach((id, i) => { const p = this.grid.find((q) => q.id === id); if (p && id !== room.me) this.addOther(id, p.name, p.look, newRider(laneFor(i), -Math.floor(i / 4) * 2.4)); });
+      g.grid.forEach((id, i) => { const p = this.grid.find((q) => q.id === id); if (p && id !== room.me) this.addOther(id, p.name, p.look, newRider(laneFor(i))); });
       this.stage.clearRiders(new Set(['me', ...this.others.keys()]));
     },
     pose: (id: string, p: Pose) => { const o = this.others.get(id); if (o && (!o.pose || p[0] >= o.pose[0])) { o.pose = p; } },
@@ -273,7 +272,7 @@ class Game {
       this.courses((c) => { store({ course: c }); this.setCourse(c); this.show('menu'); }, save.course),
       h('div', { class: 'row' }, this.btn(`Race ${rv.name}`, () => this.solo(r), 'btn go'), h('p', {}, save.beaten >= RIVALS.length ? 'You have beaten everyone. Go faster.' : `${rv.line}. Rival ${r + 1} of ${RIVALS.length}.`)),
       online ? h('h2', {}, 'Race other people') : null,
-      online ? h('div', { class: 'row' }, this.btn('Quick race', () => this.quick()), this.btn('Make a room', () => this.create())) : h('p', {}, 'This is the solo preview. Online racing works in the full version.'),
+      online ? h('div', { class: 'row' }, this.btn('Quick race', () => this.quick()), this.btn('Make a room', () => this.create()), h('p', {}, `Up to ${MAX_RIDERS} riders. Starts in ${JOIN_SECS} seconds.`)) : h('p', {}, 'This is the solo preview. Online racing works in the full version.'),
       online ? h('div', { class: 'row' }, code, this.btn('Join', () => this.join(code.value))) : null,
       h('div', { class: 'row', style: 'align-items:end;gap:18px' },
         h('label', {}, 'Your name', h('input', { id: 'name', maxlength: 14, value: save.name, placeholder: 'Rider', autocomplete: 'off', oninput: (e: Event) => store({ name: (e.target as HTMLInputElement).value }) })),
@@ -296,8 +295,12 @@ class Game {
   private wait() { return h('section', { class: 'screen' }, h('h1', {}, 'Sundown Run'), h('p', { role: 'status' }, this.busy), h('div', { class: 'row' }, this.btn('Cancel', () => { this.attempt++; this.show('menu'); }))); }
 
   private lobbyStatus() {
-    const room = this.room!, st = room.state, alone = st.players.length < 2;
-    return st.phase === 'racing' ? 'A ride is under way. You join the next one.' : st.startsIn !== null ? `Starting in ${st.startsIn}` : alone ? (st.open ? 'Waiting for another rider. You can start alone meanwhile.' : 'Send the code or link to your friends.') : room.isHost ? 'Start when everyone is here.' : 'Waiting for the host to start.';
+    const room = this.room!, st = room.state, n = st.players.length, free = MAX_RIDERS - n;
+    return st.phase === 'racing' ? 'A ride is under way. You join the next one.' : st.startsIn !== null ? (free ? `seconds to join. ${free === 1 ? 'One place' : `${free} places`} left.` : 'All four are here.') : n < 2 ? (st.open ? 'Waiting for another rider.' : 'Send the code or link to your friends.') : room.isHost ? `Start when you are ready. Friends then get ${JOIN_SECS} seconds to join.` : 'Waiting for the host to start.';
+  }
+  private nextStatus() {
+    const room = this.room!, st = room.state;
+    return st.phase !== 'lobby' ? 'Riders are still coming down.' : st.startsIn !== null ? `Next ride in ${st.startsIn}` : room.isHost ? (st.open && st.players.length < 2 ? 'Nobody else is here yet.' : '') : 'Waiting for the host.';
   }
   private lobby() {
     const room = this.room; if (!room?.state) return this.wait(); const st = room.state, host = room.isHost, link = `${location.origin}${location.pathname}?room=${st.code}`;
@@ -307,8 +310,8 @@ class Game {
     return h('section', { class: 'screen' }, st.open ? h('h1', {}, 'Public race') : h('div', {}, h('p', {}, 'Room code'), h('div', { class: 'codebig' }, st.code)),
       !st.open && h('div', { class: 'row' }, share),
       this.courses((c) => { room.setCourse(c); store({ course: c }); }, st.course, !host || st.phase !== 'lobby'),
-      h('ul', { class: 'riders' }, ...st.players.map((p) => h('li', {}, h('i', { style: `background:${LOOKS[p.look].shirt}` }), h('span', {}, p.name), h('small', {}, [p.id === room.me ? 'you' : '', p.id === st.host ? 'host' : ''].filter(Boolean).join(', '))))),
-      h('p', { role: 'status', id: 'room-status' }, this.lobbyStatus()), h('div', { class: 'row' }, host && this.btn('Start', () => room.start(), 'btn go', { disabled: st.phase !== 'lobby' }), this.btn('Leave', () => this.leaveRoom())), h('div', { class: 'grow' }), this.keys());
+      h('ul', { class: 'riders' }, ...st.players.map((p) => h('li', {}, h('i', { style: `background:${LOOKS[p.look].shirt}` }), h('span', {}, p.name), h('small', {}, [p.id === room.me ? 'you' : '', p.id === st.host ? 'host' : ''].filter(Boolean).join(', ')))), ...Array.from({ length: MAX_RIDERS - st.players.length }, () => h('li', { class: 'free' }, h('i'), h('span', {}, 'Free place')))),
+      h('div', { class: 'joining' }, st.startsIn !== null && h('b', { id: 'room-count' }, String(st.startsIn)), h('p', { role: 'status', id: 'room-status' }, this.lobbyStatus())), h('div', { class: 'row' }, host && this.btn(st.startsIn !== null ? 'Start now' : 'Start', () => room.start(), 'btn go', { disabled: st.phase !== 'lobby' }), this.btn('Leave', () => this.leaveRoom())), h('div', { class: 'grow' }), this.keys());
   }
   private pauseMenu() {
     return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.solo(this.rival?.i, this.course)), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
@@ -323,10 +326,10 @@ class Game {
       this.scoring.bestCombo > 1 && h('div', {}, `×${this.scoring.bestCombo}`, h('small', {}, 'best combo')));
     if (this.room) {
       const room = this.room, st = room.state, list = this.results.slice().sort((a, b) => a.time - b.time), place = list.findIndex((f) => f.id === room.me) + 1, name = (id: string) => this.grid.find((p) => p.id === id)?.name ?? 'Rider', ready = st.phase === 'lobby';
-      return h('section', { class: 'screen result' }, h('h1', {}, place === 1 ? 'You won' : place ? `You came ${ordinal(place)}` : 'Finished'), stats,
+      return h('section', { class: 'screen result' }, h('h1', {}, this.grid.length > 1 && place === 1 ? 'You won' : this.grid.length > 1 && place ? `You came ${ordinal(place)}` : 'Finished'), stats,
         h('ol', { class: 'board' }, ...list.map((f, i) => h('li', { class: f.id === room.me ? 'me' : '' }, h('span', {}, String(i + 1)), h('span', {}, name(f.id)), h('span', {}, `${f.time.toFixed(2)} s`), h('span', {}, f.points.toLocaleString('en-US'))))),
-        h('p', { role: 'status' }, ready ? (st.startsIn !== null ? `Next ride in ${st.startsIn}` : room.isHost ? '' : 'Waiting for the host.') : 'Riders are still coming down.'),
-        h('div', { class: 'row' }, room.isHost && this.btn('Next ride', () => room.start(), 'btn go', { disabled: !ready }), this.btn('Room', () => this.toMenu()), this.btn('Leave', () => this.leaveRoom())));
+        h('p', { role: 'status', id: 'room-status' }, this.nextStatus()),
+        h('div', { class: 'row' }, room.isHost && this.btn(st.startsIn !== null ? 'Start now' : 'Next ride', () => room.start(), 'btn go', { disabled: !ready }), this.btn('Room', () => this.toMenu()), this.btn('Leave', () => this.leaveRoom())));
     }
     if (!this.rival) return h('section', { class: 'screen result' }, h('h1', {}, 'Finished'), h('p', {}, 'The host left, so this ride has no final standings.'), stats, h('div', { class: 'row' }, this.btn('Menu', () => this.toMenu(), 'btn go')));
     const rv = RIVALS[this.rival?.i ?? 0], gap = this.rivalTime - time, won = gap > 0, more = won && (this.rival?.i ?? 0) + 1 < RIVALS.length;
