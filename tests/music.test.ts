@@ -1,24 +1,14 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { COURSE_LIST } from '../src/core/courses';
-import { SONGS, bassNote, melody, voicing } from '../src/game/songs';
+import { FINISH, MENU, START, TRACKS, pitchOf, wrap } from '../src/game/tracks';
 
-describe.each(COURSE_LIST.map((c) => c.id))('tune of %s', (id) => {
-  const s = SONGS[id];
-  it('is written out in full', () => {
-    expect(s.chords).toHaveLength(4); expect(s.tune).toHaveLength(4);
-    for (const l of [s.bass, s.beat.kick, s.beat.snare, s.beat.hat, s.beat.low, s.beat.high]) if (l) expect(l).toMatch(/^[xo.]{16}$/);
-    if (s.beat.low || s.beat.high) expect(s.beat.hand).toBeTruthy();
-  });
-  it('stays in range, in time and in key', () => {
-    for (let bar = 0; bar < 4; bar++) {
-      for (const p of voicing(s, bar)) { expect(p).toBeGreaterThanOrEqual(55); expect(p).toBeLessThanOrEqual(67); }
-      expect(bassNote(s, bar)).toBeGreaterThanOrEqual(33); expect(bassNote(s, bar)).toBeLessThanOrEqual(45);
-      for (const answer of [false, true]) { let end = 0; for (const n of melody(s, bar, answer)) { expect(n.at).toBeGreaterThanOrEqual(end); end = n.at + n.len; expect(end).toBeLessThanOrEqual(16); expect(s.scale).toContain((n.pitch - s.key + 120) % 12); } }
-    }
-  });
-  it('has no held note grinding a half step above the chord', () => {
-    const bad: string[] = [];
-    for (let bar = 0; bar < 4; bar++) for (const answer of [false, true]) { const chord = voicing(s, bar).map((p) => p % 12); for (const n of melody(s, bar, answer)) if (n.len >= 4 && !chord.includes(n.pitch % 12) && chord.includes((n.pitch + 11) % 12)) bad.push(`${bar}${answer ? 'b' : ''}:${n.at}:${n.pitch}`); }
-    expect(bad).toEqual([]);
-  });
+const clips = [MENU, FINISH.first, FINISH.other, ...Object.values(TRACKS).flatMap((t) => (t.last ? [t.race, t.last] : [t.race]))];
+describe('songs', () => {
+  it('gives every road its own song', () => { const files = COURSE_LIST.map((c) => TRACKS[c.id].race.file); expect(new Set(files).size).toBe(COURSE_LIST.length); });
+  it('has every file, and no file nobody plays', () => { for (const c of clips) expect(existsSync('public/' + c.file), c.file).toBe(true); expect(readdirSync('public/music').sort()).toEqual(clips.map((c) => c.file.slice(6)).sort()); });
+  it('repeats after a whole number of bars', () => { for (const c of clips) { const bars = ((c.loop[1] - c.loop[0]) * c.bpm) / 240; expect(Math.abs(bars - Math.round(bars)), c.file).toBeLessThan(0.01); } });
+  it('is faster on the last lap', () => { for (const t of Object.values(TRACKS)) if (t.last) expect(t.last.bpm).toBeGreaterThan(t.race.bpm); });
+  it('knows where a song is after a while', () => { const c = TRACKS.coast.race, len = c.loop[1] - c.loop[0]; expect(wrap(c, START, 10)).toBeCloseTo(10.3); expect(wrap(c, START, len * 3 + 5)).toBeCloseTo(5.3); expect(wrap(FINISH.first, START, 2)).toBeCloseTo(2.3); });
+  it('climbs the major scale', () => { expect([0, 2, 4, 7, 9].map((s) => pitchOf(60, s))).toEqual([60, 64, 67, 72, 76]); });
 });

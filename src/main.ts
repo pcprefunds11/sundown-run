@@ -350,7 +350,7 @@ class Game {
   }
   private pauseMenu() {
     return h('section', { class: 'screen' }, h('h1', {}, this.room ? 'Still racing' : 'Paused'), h('div', { class: 'row' }, this.btn('Carry on', () => this.pause(false), 'btn go'), !this.room && this.btn('Restart', () => this.again()), this.btn(this.room ? 'Leave room' : 'Menu', () => (this.room ? this.leaveRoom() : this.toMenu()))), this.keys(),
-      h('div', { class: 'row' }, ...this.volumes()), h('p', {}, `Playing: ${this.sound.title}`));
+      h('div', { class: 'row' }, ...this.volumes()), h('p', {}, `Song of this road: ${this.sound.title}`));
   }
   private board(list: Finish[], me: string) { return h('ol', { class: 'board' }, ...list.map((f, i) => h('li', { class: f.id === me ? 'me' : '' }, h('span', {}, String(i + 1)), h('span', {}, this.grid.find((p) => p.id === f.id)?.name ?? 'Rider'), h('span', {}, clock(f.time, 2)), h('span', {}, f.points ? f.points.toLocaleString('en-US') : '')))); }
   private result() {
