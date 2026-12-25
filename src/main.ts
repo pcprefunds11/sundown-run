@@ -256,10 +256,16 @@ class Game {
     }
     stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
     stage.render(dt, Math.max(0, this.t), me.s);
+    const tags: { tag: HTMLElement; gap: number; half: number; x: number; y: number }[] = [];
     for (const o of this.others.values()) {
       const gap = o.r.s - me.s, p = stage.rider(o.id, o.look).headAnchor.getWorldPosition(this.spot).project(stage.camera), on = p.z < 1 && gap > -1.5 && gap < 320 && Math.abs(p.x) < 1.1;
-      o.tag.hidden = !on; if (on) { o.tag.style.transform = `translate(${((p.x + 1) / 2) * innerWidth}px, ${((1 - p.y) / 2) * innerHeight}px) translate(-50%, -100%)`; const s = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== s) o.tag.textContent = s; }
+      o.tag.hidden = !on; if (on) { const text = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== text) o.tag.textContent = text; tags.push({ tag: o.tag, gap, half: text.length * 4.3, x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight }); }
     }
+    // Names of riders close together are stacked, the nearest one lowest, so that each can be read.
+    tags.sort((a, b) => a.gap - b.gap).forEach((a, i) => {
+      for (let k = 0; k < i; k++) { const b = tags[k]; if (Math.abs(a.x - b.x) < a.half + b.half && Math.abs(a.y - b.y) < 20) { a.y = b.y - 20; k = -1; } }
+      a.tag.style.transform = `translate(${a.x}px, ${a.y}px) translate(-50%, -100%)`;
+    });
     if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? this.notice : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
     this.sound.frame({ v: this.t < 0 || (this.paused && !this.room) ? 0 : me.v, tuck: me.tuck, slide: me.crash > 0 ? 0 : me.slide, rough: me.offroad || me.crash > 0, boost: me.boost, push: me.push, riding: this.t >= 0 && !(this.paused && !this.room), muffled: this.paused || me.crash > 0, racing: this.mode === 'race', combo: this.mode === 'race' ? this.scoring.times : 1, car: this.nearestCar() });
   }
