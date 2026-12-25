@@ -48,7 +48,9 @@ export class Stage {
   /** Called when this setting is too heavy for the device, even at a lower resolution. */
   onStruggle = () => {};
 
-  private span: number;
+  private span: number; private cold = true; private stuck = 0; private built: Quality = 'high'; private retired: Cars[] = [];
+  /** The scenery on the road was made for a heavier setting than the one in use now. */
+  get stale() { return this.built !== this.quality; }
 
   constructor(private canvas: HTMLCanvasElement, public quality: Quality) {
     installHaze();
@@ -78,7 +80,8 @@ export class Stage {
    * contact shading, then asks for a lighter setting. It all comes back when there is room.
    */
   private adapt(dt: number) {
-    if (dt >= 0.1) return; // a pause or a loading hitch says nothing about speed
+    // A pause or a loading hitch says nothing about speed, but one long frame after another does: such a device needs help fast.
+    if (dt < 0.1) this.stuck = 0; else if (++this.stuck < 8) return; else { dt *= 2; this.slow = Math.max(this.slow, -3); }
     if (dt > Math.max(1 / 45, this.beat * 1.3)) { this.slow += dt; this.fast = 0; } else { this.slow = Math.max(0, this.slow - dt * 0.5); this.fast += dt; }
     if (this.slow > 1.2) {
       this.slow = 0;
@@ -91,7 +94,8 @@ export class Stage {
 
   /** Only one map is kept in memory at a time, so phones do not run out. */
   setCourse(id: CourseId) {
-    if (this.world?.track.course.id === id) { this.cam.ready = false; return this.world; }
+    if (this.world?.track.course.id === id && !this.stale) { this.cam.ready = false; return this.world; }
+    this.built = this.quality; this.cold = true;
     const q = Q[this.quality], track = new Track(id), T = track.course.theme, scene = this.scene;
     if (this.world) { scene.remove(this.world.group); discard(this.world.group); }
     if (this.cars) { scene.remove(this.cars.group); this.cars.dispose(); this.cars = null; }
@@ -117,13 +121,13 @@ export class Stage {
   }
 
   setTraffic(t: Traffic) {
-    if (this.cars) { this.scene.remove(this.cars.group); this.cars.dispose(); }
+    if (this.cars) { this.scene.remove(this.cars.group); this.retired.push(this.cars); } this.cold = true;
     this.cars = new Cars(this.world.track, t); this.scene.add(this.cars.group);
   }
 
   rider(id: string, look: number) {
     let m = this.riders.get(id);
-    if (!m) { m = new RiderModel(LOOKS[look % LOOKS.length], id === 'me' || id === '0'); this.riders.set(id, m); this.scene.add(m.root); }
+    if (!m) { m = new RiderModel(LOOKS[look % LOOKS.length], id === 'me' || id === '0'); this.riders.set(id, m); this.scene.add(m.root); this.cold = true; }
     return m;
   }
   removeRider(id: string) { const m = this.riders.get(id); if (m) { this.scene.remove(m.root); m.dispose(); this.riders.delete(id); } }
@@ -193,7 +197,26 @@ export class Stage {
     const texel = this.span * 2 / this.sun.shadow.mapSize.x, L = new THREE.Matrix4().lookAt(SUN, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), Li = L.clone().invert();
     f.applyMatrix4(Li); f.x = Math.round(f.x / texel) * texel; f.y = Math.round(f.y / texel) * texel; f.applyMatrix4(L);
     this.sun.target.position.copy(f); this.sun.position.copy(f).addScaledVector(SUN, 150); this.sun.target.updateMatrixWorld();
+    if (this.cold) this.warm();
     this.post.render(this.scene, cam, dt, time.value, this.fade);
+  }
+
+  /**
+   * Draws everything there is once, one triangle each, before the ride starts.
+   * Phones prepare a thing when they first draw it. Left to the race, the first nitro or the first car would freeze it for a moment.
+   */
+  private warm() {
+    this.cold = false; const back: (() => void)[] = [], cut = new Set<THREE.BufferGeometry>();
+    const trim = (g: THREE.BufferGeometry) => { if (cut.has(g)) return; cut.add(g); const { start, count } = g.drawRange; g.setDrawRange(start, Math.min(count, 3)); back.push(() => g.setDrawRange(start, count)); };
+    for (const detail of [0, 1]) {
+      this.scene.traverse((o) => {
+        if ((o as THREE.Light).isLight) return; const m = o as THREE.InstancedMesh, lod = m.userData.lod as THREE.BufferGeometry[] | undefined;
+        if (!detail) { const { visible, frustumCulled } = o; back.push(() => { o.visible = visible; o.frustumCulled = frustumCulled; }); o.visible = true; o.frustumCulled = false; if (m.isInstancedMesh) { const n = m.count; m.count = Math.min(1, n); back.push(() => { m.count = n; }); } if (lod) { const g = m.geometry; back.push(() => { m.geometry = g; }); } }
+        if (lod) m.geometry = lod[detail]; if (m.geometry) trim(m.geometry);
+      });
+      this.post.render(this.scene, this.camera, 0, time.value, this.fade);
+    }
+    for (const f of back) f(); for (const c of this.retired) c.dispose(); this.retired = []; // only now, so that what both use is not made twice
   }
 }
 

@@ -47,7 +47,8 @@ class Game {
   duel: number | null = null;
   others = new Map<string, Other>(); room: Room | null = null; results: Finish[] = []; grid: PlayerInfo[] = [];
   private acc = 0; private last = 0; private angle = 0; private count = 9; private sendIn = 0; private startAt = 0; private screen: 'menu' | 'room' | 'pause' | 'result' | 'busy' | '' = '';
-  private coast = 0; private error = ''; private notice = ''; private lapAt = 0;
+  /** The page stood still for a moment while an online race went on. */
+  private away = false; private coast = 0; private error = ''; private notice = ''; private lapAt = 0;
 
   constructor(beat: number) {
     // Automatic starts at the best and steps down only on devices that cannot keep up.
@@ -79,13 +80,13 @@ class Game {
     this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show(''); this.sound.drop(c, this.room ? (this.startAt - performance.now()) / 1000 : inSecs);
   }
   solo(i = Math.min(save.beaten, RIVALS.length - 1), c: CourseId = save.course) {
-    if (c !== this.course) { store({ course: c }); this.setCourse(c, () => this.solo(i, c)); return; }
+    if (c !== this.course || this.stage.stale) { store({ course: c }); this.setCourse(c, () => this.solo(i, c)); return; }
     store({ course: c }); this.clearOthers(); this.begin(c, 1 + Math.floor(Math.random() * 1e6), laneFor(1), 3);
     this.duel = i; this.addCpu('rival', RIVALS[i].name, i + 1, RIVALS[i].skill, 0, 1.2); this.stage.clearRiders(new Set(['me', 'rival']));
   }
   /** Four on the road without a connection: you and three computer riders. */
   pack(c: CourseId = save.course) {
-    if (c !== this.course) { store({ course: c }); this.setCourse(c, () => this.pack(c)); return; }
+    if (c !== this.course || this.stage.stale) { store({ course: c }); this.setCourse(c, () => this.pack(c)); return; }
     const me = { id: 'me', name: cleanName(save.name), look: save.look }, riders = computerRiders([me], MAX_RIDERS);
     store({ course: c }); this.clearOthers(); this.duel = null; this.grid = [me, ...riders]; this.begin(c, 1 + Math.floor(Math.random() * 1e6), laneFor(3), 3);
     riders.forEach((p, i) => this.addCpu(p.id, p.name, p.look, cpuSkill(p.id), i)); this.stage.clearRiders(new Set(this.grid.map((p) => p.id)));
@@ -170,8 +171,8 @@ class Game {
     if (!frozen) {
       this.controls.read(this.input); if (this.paused || this.mode === 'done') Object.assign(this.input, NO_INPUT);
       if (this.room) { // online everyone follows the same clock, even after a stutter
-        const behind = (performance.now() - this.startAt) / 1000 - this.t; if (this.t < 0) { this.t += behind; this.acc = 0; } else { if (behind > 0.6) Object.assign(this.input, NO_INPUT); if (behind > 20) this.t += behind - 20; this.acc = Math.min(behind, 20); }
-      } else this.acc += dt;
+        const behind = (performance.now() - this.startAt) / 1000 - this.t; if (this.t < 0) { this.t += behind; this.acc = 0; } else { this.away = behind > 0.5; if (behind > 20) this.t += behind - 20; this.acc = Math.min(behind, 20); }
+      } else { this.acc += dt; this.away = false; }
       while (this.acc >= STEP) { this.acc -= STEP; this.step(); }
       const c = Math.ceil(-this.t); if (this.t < 0 && c < this.count && c <= 3 && c > 0) { this.count = c; this.hud.big(String(c)); this.sound.count(); } else if (this.t >= 0 && this.count > 0) { this.count = 0; this.hud.big('Go'); this.sound.go(); }
     }
@@ -184,7 +185,9 @@ class Game {
     const { me, track, traffic, t } = this;
     if (this.finish === null) {
       let draft = 0; for (const o of this.others.values()) { const gap = o.r.s - me.s; if (gap > 1 && gap < 14 && Math.abs(o.r.d - me.d) < 1.1) draft = Math.max(draft, 1 - gap / 16); }
-      const lap = me.lap, before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro; stepRider(me, this.input, track, STEP, draft);
+      const lap = me.lap, before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro;
+      if (this.away) driveRival(me, 0.4, track, traffic, t, this.input); // the phone was busy: keep to the road until it is back
+      stepRider(me, this.input, track, STEP, draft, true);
       if (traffic.hits(me, t)) crashRider(me);
       if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
       this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points(this.scoring.note.times);
@@ -295,9 +298,9 @@ class Game {
     return h('div', { class: 'pick' }, list, h('p', {}, `${c.blurb} `, h('span', { class: 'level' }, ['', 'Easy', 'Medium', 'Hard'][c.level])));
   }
   private setCourse(c: CourseId, then?: () => void) {
-    if (c === this.course) { then?.(); return; } if (this.loading === c) return; this.loading = c;
+    if (c === this.course && !this.stage.stale) { then?.(); return; } if (this.loading === c) return; this.loading = c;
     $('load-text').textContent = `Driving to ${COURSES[c].name}…`; $('load').classList.remove('off');
-    setTimeout(() => { if (this.loading !== c) return; this.loading = null; if (c !== this.course) this.load(c); this.last = performance.now(); $('load').classList.add('off'); then?.(); }, 90);
+    setTimeout(() => { if (this.loading !== c) return; this.loading = null; if (c !== this.course || this.stage.stale) this.load(c); this.last = performance.now(); $('load').classList.add('off'); then?.(); }, 90);
   }
   private loading: CourseId | null = null;
 

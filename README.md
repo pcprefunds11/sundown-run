@@ -15,6 +15,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 | Restart / pause / sound | R / Esc / M | pause button | |
 
 - **Race now:** joins you with strangers who want to race, up to 4 riders. Others have 10 seconds to join; it starts sooner when all four places are taken. Computer riders, marked CPU, take the empty places, and all of them when there is no connection.
+- **Steering always wins:** come into a bend too fast and steer, and the rider stands up and brakes instead of sliding off. It costs speed, so letting go of Tuck or using Slide in time is still quicker.
 - **Friends:** *Make a room* gives a code and link. The same 10 seconds begin when the host presses Start. No computer riders here.
 - **One against one:** four rivals. Beat one to unlock the next.
 - **Laps:** a race is three runs down the hill. Crossing the line takes you back to the top at the same speed, and the music goes up a gear for the last lap.

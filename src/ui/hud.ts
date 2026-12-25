@@ -22,8 +22,8 @@ export class Hud {
     const fuel = Math.round(r.nitro * 100), mode = r.burning ? 'burn' : r.nitro >= 0.995 ? 'full' : r.nitro >= TUNE.boostMin ? 'some' : 'low';
     if (fuel !== this.fuel) { this.fuel = fuel; $('fuel').style.transform = `scaleX(${fuel / 100})`; $('t-nitro').style.setProperty('--n', fuel + '%'); }
     if (mode !== this.mode) { this.mode = mode; $('tank').className = $('t-nitro').dataset.mode = mode; this.text('tank-text', mode === 'full' ? 'Nitro full' : mode === 'low' ? 'Nitro refilling' : 'Nitro'); $('lines').classList.toggle('on', mode === 'burn'); }
-    const live = sc.slideFeet > 12, on = live || sc.noteAge < 1.6;
-    if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text} +${sc.note.points}${sc.note.times > 1 ? `  ×${sc.note.times}` : ''}`);
+    const down = r.crash > 0, live = sc.slideFeet > 12, on = down || live || sc.noteAge < 1.6;
+    if (down) this.text('note', 'Getting back up'); else if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text} +${sc.note.points}${sc.note.times > 1 ? `  ×${sc.note.times}` : ''}`);
     $('note').classList.toggle('on', on);
   }
 

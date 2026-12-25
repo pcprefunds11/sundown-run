@@ -1,5 +1,5 @@
 import { ROAD_HALF, type Frame, type Track } from '../core/track';
-import { clamp, clamp01, damp, lerp } from '../core/math';
+import { clamp, clamp01, damp, lerp, smoothstep } from '../core/math';
 
 /** All handling numbers live here so the feel can be tuned in one place. */
 export const TUNE = {
@@ -11,6 +11,8 @@ export const TUNE = {
   offroadBrake: 7, offroadGrip: 0.6, edge: 1.6,
   pushBelow: 9, pushPower: 4.5,
   crashTime: 1.7, respawnSpeed: 9,
+  // Help for people: steering always wins over the bend, and pays for it with speed.
+  aidFrom: 0.62, aidPull: 5, aidBrake: 1.15,
   startSpeed: 6,
   // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
   boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
@@ -58,8 +60,12 @@ export function crashRider(r: Rider) {
   r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0; r.boost = 0; r.burning = false;
 }
 
-/** Advance one rider. Pure maths: the same code drives you and the rivals. */
-export function stepRider(r: Rider, input: Input, track: Track, dt: number, draft = 0) {
+/**
+ * Advance one rider. Pure maths: the same code drives you and the rivals.
+ * With `aid` a rider who comes into a bend too fast stands up and brakes when you steer against it.
+ * Without it the board would run wide however far you steer, which feels as if the controls had died.
+ */
+export function stepRider(r: Rider, input: Input, track: Track, dt: number, draft = 0, aid = false) {
   track.frame(r.s, f);
   r.safe = Math.max(0, r.safe - dt);
   if (r.crash > 0) {
@@ -83,12 +89,15 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
     r.slide = damp(r.slide, 0, 12, dt);
   }
   r.slide = damp(r.slide, sliding ? 1 : 0, sliding ? 8 : 6, dt);
-  r.tuck = damp(r.tuck, input.tuck && !sliding ? 1 : 0, 6, dt);
   r.offroad = Math.abs(r.d) > ROAD_HALF;
+  const v = Math.max(r.v, 7), roadYaw = f.curve * r.v * Math.cos(r.psi), dirt = r.offroad ? TUNE.offroadGrip : 1;
+  // How hard the bend pushes the rider away from where the player steers, and how firmly the player steers.
+  const push = roadYaw * r.v * Math.sign(r.steer), will = aid ? smoothstep(0.35, 0.8, Math.abs(r.steer)) : 0;
+  const upright = will > 0.3 && push > TUNE.gripTuck * dirt * TUNE.aidFrom;
+  r.tuck = damp(r.tuck, input.tuck && !sliding && !upright ? 1 : 0, 6, dt);
 
-  const grip = lerp(lerp(TUNE.gripCarve, TUNE.gripTuck, r.tuck), TUNE.gripSlide, r.slide) * (r.offroad ? TUNE.offroadGrip : 1);
-  const v = Math.max(r.v, 7);
-  const roadYaw = f.curve * r.v * Math.cos(r.psi);
+  let grip = lerp(lerp(TUNE.gripCarve, TUNE.gripTuck, r.tuck), TUNE.gripSlide, r.slide) * dirt, borrowed = 0;
+  if (will > 0 && push > 0) { const need = lerp(grip, Math.max(grip, push + TUNE.aidPull), will); borrowed = Math.max(0, need - Math.max(grip, TUNE.gripCarve * dirt)); grip = need; }
   let yaw = (r.steer * grip) / v + roadYaw * TUNE.roadAssist;
   yaw = clamp(yaw * v, -grip, grip) / v;
   r.lat = yaw * r.v;
@@ -105,6 +114,7 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
   const drag = lerp(TUNE.dragStand, TUNE.dragTuck, r.tuck) * (1 - 0.28 * clamp01(draft));
   let a = TUNE.gravity * f.grade - TUNE.roll - drag * r.v * r.v;
   a -= TUNE.carveScrub * Math.abs(r.lat) + TUNE.slideBrake * r.slide * clamp01(r.v / 12);
+  a -= TUNE.aidBrake * borrowed;
   if (r.offroad) a -= TUNE.offroadBrake * clamp01(r.v / 8);
   a += TUNE.boostPower * r.boost;
   const pushing = !sliding && r.v < TUNE.pushBelow;
