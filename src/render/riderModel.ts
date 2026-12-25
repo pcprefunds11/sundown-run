@@ -127,7 +127,7 @@ export class RiderModel {
   private bones: THREE.Bone[] = [];
   private bind: THREE.Vector3[] = [];
   private fall = -1; private side = 1; private from = new Float32Array(SIZE); private now = new Float32Array(SIZE); private feet = [new THREE.Vector3(), new THREE.Vector3()];
-  private shaken = 0; private sways = 0; private tilt = 0; private pose = FLAT.stand.slice();
+  private shaken = 0; private tilt = 0; private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
   private wind = { value: new THREE.Vector3() }; private sway = { value: new THREE.Vector3() }; private swing = new THREE.Vector3(); private was = new THREE.Vector3(); private seen = false; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
@@ -221,12 +221,12 @@ export class RiderModel {
 
     // Whole-body lean into the turn, board turned sideways while sliding.
     const lean = Math.atan(m.lat / 9.81) * lerp(0.62, 0.22, slide);
-    this.shaken = damp(this.shaken, m.wobble ?? 0, 16, dt); this.sways = m.sway ?? 0; const sw = Math.sin(this.sways) * this.shaken;
-    this.tilt = damp(this.tilt, lean, 8, dt); this.roll = this.tilt + sw * 0.32;
+    this.shaken = damp(this.shaken, m.wobble ?? 0, 10, dt); const way = m.sway ?? 0, sw = Math.sin(way) * this.shaken; // one soft lean away and back
+    this.tilt = damp(this.tilt, lean, 8, dt); this.roll = this.tilt + sw * 0.15;
     this.yaw = damp(this.yaw, slide * m.slideDir * 1.22, 11, dt);
     this.lean.rotation.z = -this.roll;
     // All four wheels stay on the road. Only the deck leans, about its own long axis, and that turns the trucks.
-    this.board.rotation.set(0, -this.yaw - Math.cos(this.sways) * this.shaken * 0.17, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
+    this.board.rotation.set(0, -this.yaw - sw * 0.05, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
     const steer = this.roll * 0.35 * Math.cos(this.yaw); this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
     this.spin += (m.v * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
     this.stride += dt * 6.2; this.fire = damp(this.fire, m.boost ?? 0, 12, dt);
@@ -298,7 +298,7 @@ export class RiderModel {
     const arm = (o3: number, h: number, e: number) => {
       const sh = tmp.a.copy(bv(B.uarmL + o3)).sub(bv(B.chest)).applyQuaternion(qc).add(chest).clone();
       const hand = new THREE.Vector3(o[h], o[h + 1], o[h + 2]);
-      if (this.shaken > 0.01) { const side = o3 ? 1 : -1, k = this.shaken; hand.x += side * 0.3 * k; hand.y += k * (0.26 + 0.24 * Math.sin(this.sways * side)); hand.z -= 0.12 * k; } // arms out to find the balance
+      if (this.shaken > 0.01) { const side = o3 ? 1 : -1, k = this.shaken; hand.x += side * 0.2 * k; hand.y += 0.12 * k; } // arms open a little to find the balance
       const pole = new THREE.Vector3(o[e], o[e + 1], o[e + 2]);
       const wrist = this.limb(B.uarmL + o3, B.farmL + o3, sh, hand, pole, this.len.uarm, this.len.farm, -1);
       q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion);

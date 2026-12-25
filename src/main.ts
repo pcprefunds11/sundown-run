@@ -225,7 +225,7 @@ class Game {
   }
   private react(m: Meeting, a: string, b: string) {
     const mine = a === 'me', seen = (id: string) => { if (id === 'me') return true; const r = this.others.get(id)!.r, gap = r.s - this.me.s; return gap > -0.8 && gap < 45; };
-    if (mine && m.kind !== 'close') { const down = !!m.fell?.a; this.sound.touch(m.hard); if (down) this.sound.crash(); this.stage.bump(down ? 1 : 0.3 + 0.5 * m.hard); navigator.vibrate?.(down ? 220 : 35 + 60 * m.hard); }
+    if (mine && m.kind !== 'close') { const down = !!m.fell?.a; this.sound.touch(m.hard); if (down) this.sound.crash(); this.stage.bump(down ? 1 : 0.15 + 0.3 * m.hard); navigator.vibrate?.(down ? 220 : 35 + 60 * m.hard); }
     if (m.kind !== 'fall' && this.quiet > 0) return; const [hit, came] = m.fromBehind ? [b, a] : [a, b], pick = (...ids: string[]) => ids.filter(seen)[Math.floor(Math.random() * ids.filter(seen).length)];
     const tell = (id: string | undefined, mood: Mood, wait = 0) => { if (id) { this.shouts.set(id, { text: this.chatter.say(mood), from: this.t + wait, until: this.t + wait + 1.9 }); this.quiet = 2.6 + wait; } };
     if (m.fell) { const { fell } = m; if (fell.a !== fell.b) { const up = fell.a ? b : a; if (seen(up)) tell(up, 'spared', 0.35); } const low = fell.a && fell.b ? pick(a, b) : fell.a ? a : b; if (low && seen(low)) tell(low, 'down', 1.35); } else if (m.kind === 'close') tell(pick(a, b), 'close');

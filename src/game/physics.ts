@@ -15,8 +15,9 @@ export const TUNE = {
   aidFrom: 0.62, aidPull: 5, aidBrake: 1.15,
   startSpeed: 6,
   // Riders touching. Only a hit of at least `bumpFall` m/s, at a speed of at least `bumpSpeed` m/s, throws somebody off the board:
-  // whoever caused it. The other one, and everybody after a lighter touch, only shakes, for up to 1 / `bumpCalm` seconds.
-  bumpFall: 6, bumpSpeed: 14, bumpPress: 0.4, bumpCalm: 0.75,
+  // whoever caused it. The other one, and everybody after a lighter touch, only leans away once
+  // and finds the balance again within 1 / `bumpCalm` seconds. No swinging to and fro: that looks like a spring.
+  bumpFall: 6, bumpSpeed: 14, bumpCalm: 1.3,
   // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
   boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
 };
@@ -42,7 +43,7 @@ export interface Rider {
   nitro: number; boost: number; burning: boolean;
   /** seconds left on the ground, 0 = riding */
   crash: number; crashes: number;
-  /** shaken by another rider: 0 = steady, 1 = off the board; and where in the to and fro */
+  /** pushed by another rider: 0 = steady, 1 = nearly off the board; and how far through the lean away and back */
   wobble: number; sway: number;
 }
 
@@ -65,7 +66,7 @@ export function crashRider(r: Rider) {
   r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0; r.boost = 0; r.burning = false; r.wobble = 0;
 }
 /** Finds the balance again after a bump. */
-export function steady(r: Rider, dt: number) { if (r.wobble <= 0) return; r.wobble = Math.max(0, r.wobble - TUNE.bumpCalm * dt); r.sway += 13 * dt; }
+export function steady(r: Rider, dt: number) { if (r.wobble <= 0) return; r.wobble = Math.max(0, r.wobble - TUNE.bumpCalm * dt); r.sway += 5 * dt; }
 
 /**
  * Advance one rider. Pure maths: the same code drives you and the rivals.
@@ -90,7 +91,7 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
     return;
   }
   r.steer = damp(r.steer, clamp(input.steer, -1, 1), 9, dt);
-  if (r.wobble > 0) { steady(r, dt); r.psi += r.wobble * 1.1 * Math.cos(r.sway) * dt; }
+  if (r.wobble > 0) { steady(r, dt); r.psi += r.wobble * 0.12 * Math.cos(r.sway) * dt; }
   const sliding = input.slide && r.v > 7;
   if (sliding && r.slide < 0.15) {
     r.slideDir = Math.abs(input.steer) > 0.15 ? Math.sign(input.steer) : Math.sign(f.curve) || r.slideDir;
