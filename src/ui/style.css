@@ -38,7 +38,9 @@ b { font-weight: 700; }
 /* Touch */
 #touch { position: fixed; inset: 0; pointer-events: none; }
 #pad { position: absolute; inset: 60px 50% 0 0; pointer-events: auto; touch-action: none; }
+@media (orientation: portrait) { #pad { right: 36%; } } /* the buttons lie on top of it */
 .pad, #t-pause { position: absolute; pointer-events: auto; touch-action: none; border: 1.5px solid rgba(255,255,255,.55); background: rgba(16,23,34,.26); color: #fff; font: 600 18px Barlow, sans-serif; border-radius: 50%; width: 96px; height: 96px; padding: 0; }
+.pad::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; } /* a near miss still counts */
 .pad.on { background: rgba(255,122,46,.82); border-color: #fff; }
 #t-slide { right: calc(122px + var(--safe-r)); bottom: calc(54px + var(--safe-b)); }
 #t-tuck { right: calc(18px + var(--safe-r)); bottom: calc(108px + var(--safe-b)); }

@@ -2,6 +2,8 @@
 
 Downhill longboard racing in the browser. Tuck for speed, slide into the bends, fire the nitro in your hands, dodge traffic, and race 3 laps with up to 4 people online on twelve roads around the world. Works on phones and computers with nothing to install.
 
+**Play: https://sundown-run-9ah.pages.dev**
+
 ## Play
 
 | | Keyboard | Phone | Gamepad |
@@ -46,9 +48,11 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 Every push to `main` runs the tests, builds the game and publishes it with GitHub Pages (`.github/workflows/deploy.yml`).
 Publishing starts once the repository is public (GitHub Pages needs that on the free plan) and **Settings → Pages → Source** is set to **GitHub Actions**. While it is private, only the tests and build run.
 
-### Cloudflare (optional second address, free)
+### Cloudflare (main address, free)
 
-Cloudflare can build the same repository and serve it from its own address. In its dashboard, open **Workers & Pages → Create application**, connect GitHub and choose `sundown-run`. `wrangler.jsonc` tells it how to build and what to serve, `.node-version` sets the Node version, and `public/_headers` lets browsers keep the game files. The project there must be called `sundown-run`, like the name in `wrangler.jsonc`. Every push to `main` then updates both addresses, and players on either one meet each other in online races.
+Players use **https://sundown-run-9ah.pages.dev**. It is a Cloudflare **Pages** project connected to this repository: branch `main`, build command `npm run build`, output directory `dist`. `.node-version` sets the Node version and `public/_headers` lets browsers keep the game files. Every push to `main` updates it together with GitHub Pages, and players on either address meet each other in online races.
+
+`wrangler.jsonc` is only for a Cloudflare **Worker** called `sundown-run`, an earlier copy of the game. Pages ignores it. Once that Worker is removed, the file can go too.
 
 ## Development
 
