@@ -17,7 +17,7 @@ export class Hud {
   flash() { const e = $('flash'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
 
   update(r: Rider, sc: Scoring, t: number) {
-    this.text('time', clock(Math.max(0, t))); this.text('mph', String(Math.round(r.v * MPH)));
+    this.text('time', clock(Math.max(0, t))); this.text('mph', String(t < 0 ? 0 : Math.round(r.v * MPH)));
     this.text('score', Math.round(sc.points).toLocaleString('en-US')); this.text('times', sc.times > 1 ? `×${sc.times}` : '');
     const fuel = Math.round(r.nitro * 100), mode = r.burning ? 'burn' : r.nitro >= 0.995 ? 'full' : r.nitro >= TUNE.boostMin ? 'some' : 'low';
     if (fuel !== this.fuel) { this.fuel = fuel; $('fuel').style.transform = `scaleX(${fuel / 100})`; $('t-nitro').style.setProperty('--n', fuel + '%'); }
