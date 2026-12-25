@@ -21,7 +21,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 - **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.
 - **Medals:** gold, silver and bronze times on every map.
 - **Riders:** eight to choose from.
-- **Music:** every road has its own upbeat race song. It starts on "Go", switches to a faster version for the last lap, and ends with a fanfare.
+- **Music:** energetic dance, bass and synth songs, chosen for each road. The big moment lands on "Go", and the song speeds up on the last lap.
 - **Sound:** wind, wheels, slides, flapping cloth, passing cars with horns, crowd, and the sea, rain, wind or birds of each place. Music and effects have their own volume. On an iPhone it also plays while the phone is in silent mode.
 - **Graphics:** Automatic starts on High, on phones too, and lowers itself only when the device cannot keep up: first the resolution, then contact shading, then Medium or Low. Devices that report 4 GB of memory or less start on Medium. You can also pick a setting in the menu.
 
@@ -73,7 +73,8 @@ Known limits: if the host leaves, the room closes. Each player reports their own
 
 ## Music credits
 
-All songs are public domain ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)) and come from [OpenGameArt.org](https://opengameart.org). They were balanced for loudness and cut into loops for this game. Thank you!
+The songs were trimmed, looped and levelled for this game. The same credits are in the game menu; please keep them there.
 
-- **MintoDog**, [For Racing Game](https://opengameart.org/content/for-racing-game-mintodogs-music): Fever Stadium, Hot Roadway (original and remake), Joyful Jungle, Sunny City, Neon Sign Circuit (remake), Cool Highway (remake), Blossom Mountain (remake), Sky Blue Street, Pure Raceway, Racing Game Menu, Racing Game Finish & Jingle; and [Joyfully](https://opengameart.org/content/joyfully)
-- **Joth**, [Black Diamond](https://opengameart.org/content/black-diamond)
+- **Vengeance Electro, Victory Party, No Time, What We Do, EZDNB3** by [Of Far Different Nature](https://fardifferent.carrd.co), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [Loop Box #2](https://opengameart.org/content/huge-loop-box-2-heavy-bass-music-for-action-racing-fighting-rpg-adventure-and-cutscenes) and [Loop Box #4](https://opengameart.org/content/funky-house-bass-heavy-dnb-orchestral-dreamy-pads-hard-electro-loop-box-4)
+- **Raving Energy (faster), Vadodora Chill Mix** by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **Maximum Overdrive** by [Bogart VGM](https://www.facebook.com/BogartVGM/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), from [OpenGameArt.org](https://opengameart.org/content/maximum-overdrive)

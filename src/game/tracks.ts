@@ -1,36 +1,38 @@
 import type { CourseId } from '../core/courses';
 
-/** One sound file. Every file begins with 0.3 seconds of what comes before the loop, so the seam can never be heard. */
-export interface Clip { file: string; bpm: number; /** seconds: where the endless part starts and ends */ loop: [number, number] }
-export interface Track { title: string; by: string; /** MIDI note of the home key (major), so rewards ring in tune */ key: number; race: Clip; /** the faster version for the last lap */ last?: Clip }
-/** Seconds into a file where the music itself begins. */
-export const START = 0.3;
+/** Seconds of lead-in: every file begins with the last bit of its loop, so the seam can never be heard. */
+export const LEAD = 0.3;
+export interface Track { title: string; by: string; file: string; bpm: number; /** MIDI note of the home key (major), so rewards ring in tune */ key: number; /** seconds: where the loop ends, and the big moment that lands on "Go" */ end: number; go: number }
 
-const clip = (file: string, bpm: number, end: number, from = START): Clip => ({ file: `music/${file}.mp3`, bpm, loop: [from, end] });
-const minto = (title: string, key: number, file: string, bpm: number, end: number, fast: number, fastEnd: number): Track => ({ title, by: 'MintoDog', key, race: clip(file, bpm, end), last: clip(file + '-final', fast, fastEnd) });
+const song = (title: string, by: string, file: string, bpm: number, key: number, go: number, end: number): Track => ({ title, by, file: `music/${file}.mp3`, bpm, key, go, end });
+const FAR = 'Of Far Different Nature', KEVIN = 'Kevin MacLeod';
+export const SONGS = {
+  vengeance: song('Vengeance Electro', FAR, 'vengeance-electro', 128, 60, 34.05, 64.04998),
+  victory: song('Victory Party', FAR, 'victory-party', 128, 60, 15.3, 45.3),
+  noTime: song('No Time', FAR, 'no-time', 130, 60, 7.6846, 96.3),
+  raving: song('Raving Energy', KEVIN, 'raving-energy', 134, 58, 71.9418, 114.92687),
+  whatWeDo: song('What We Do', FAR, 'what-we-do', 140, 60, 27.7286, 75.72857),
+  ezdnb: song('EZDNB3', FAR, 'ezdnb3', 176, 60, 11.2091, 33.02728),
+  overdrive: song('Maximum Overdrive', 'Bogart VGM', 'maximum-overdrive', 95, 60, 71.0368, 101.35263),
+  vadodora: song('Vadodora Chill Mix', KEVIN, 'vadodora-chill-mix', 97, 67, 86.8979, 99.26907),
+} satisfies Record<string, Track>;
 
-/** A song for every road. All are public domain (CC0) from opengameart.org; see README. */
+/** The song of every road. Licences and credits are in the README and on the menu. */
 export const TRACKS: Record<CourseId, Track> = {
-  coast: minto('Fever Stadium', 63, 'fever-stadium', 165, 86.11819, 180, 78.96667),
-  canyon: minto('Hot Roadway', 67, 'hot-roadway', 160, 120.3, 175, 111.38571),
-  bandarban: minto('Joyful Jungle', 67, 'joyful-jungle', 140, 86.01431, 155, 77.71937),
-  chattogram: minto('Sunny City', 65, 'sunny-city', 120, 80.3, 135, 71.41109),
-  tokyo: minto('Neon Sign Circuit', 60, 'neon-sign-circuit', 145, 99.61036, 160, 90.30002),
-  rio: { title: 'Joyfully', by: 'MintoDog', key: 61, race: clip('joyfully', 170, 93.47857) },
-  sanfran: minto('Cool Highway', 67, 'cool-highway', 140, 89.44286, 155, 80.81615),
-  alps: minto('Blossom Mountain', 67, 'blossom-mountain', 140, 103.15714, 155, 93.20322),
-  santorini: minto('Sky Blue Street', 67, 'sky-blue-street', 165, 116.66365, 180, 106.96667),
-  iceland: { title: 'Black Diamond', by: 'Joth', key: 60, race: clip('black-diamond', 143, 100.9993) },
-  morocco: minto('Hot Roadway, night mix', 67, 'hot-roadway-night', 160, 120.3, 175, 110.01429),
-  cabot: minto('Pure Raceway', 62, 'pure-raceway', 160, 96.3, 175, 88.07143),
+  coast: SONGS.vengeance, canyon: SONGS.whatWeDo, bandarban: SONGS.vadodora, chattogram: SONGS.victory, tokyo: SONGS.overdrive, rio: SONGS.raving,
+  sanfran: SONGS.noTime, alps: SONGS.ezdnb, santorini: SONGS.victory, iceland: SONGS.whatWeDo, morocco: SONGS.vadodora, cabot: SONGS.raving,
 };
-export const MENU = clip('menu', 165, 116.66365);
-/** A fanfare once, then music for the results. */
-export const FINISH = { first: clip('finish-first', 132, 47.11819, 5.3), other: clip('finish', 130, 44.60766, 3.99229) };
+export const MENU = SONGS.overdrive;
+/** These licences ask for credit wherever the songs are heard. All songs were trimmed, looped and levelled for this game. */
+export const CREDITS = [
+  { by: FAR, link: 'https://fardifferent.carrd.co', licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/' },
+  { by: KEVIN, link: 'https://incompetech.com', licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/' },
+  { by: SONGS.overdrive.by, link: 'https://www.facebook.com/BogartVGM/', licence: 'CC BY 3.0', terms: 'https://creativecommons.org/licenses/by/3.0/' },
+];
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 /** MIDI note of a step on the major scale, counting on through the octaves. */
 export const pitchOf = (key: number, step: number) => key + 12 * Math.floor(step / 7) + MAJOR[((step % 7) + 7) % 7];
 export const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
-/** Where a looping file is `secs` after playing from `from`. */
-export function wrap(c: Clip, from: number, secs: number) { const p = from + secs, [a, b] = c.loop; return p < b ? p : a + ((p - a) % (b - a)); }
+/** Where a looping song is `secs` after playing from `from`. */
+export function wrap(t: Track, from: number, secs: number) { const p = from + secs; return p < t.end ? p : LEAD + ((p - LEAD) % (t.end - LEAD)); }

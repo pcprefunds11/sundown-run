@@ -1,6 +1,6 @@
 import type { CourseId } from '../core/courses';
 import { clamp01, rng } from '../core/math';
-import { FINISH, MENU, START, TRACKS, wrap, type Clip, type Track } from './tracks';
+import { LEAD, MENU, TRACKS, wrap, type Track } from './tracks';
 
 /** White noise, made once and shared by every sound effect. */
 export function makeKit(c: BaseAudioContext) {
@@ -9,47 +9,43 @@ export function makeKit(c: BaseAudioContext) {
 }
 export type Kit = ReturnType<typeof makeKit>;
 
-interface Deck { src: AudioBufferSourceNode; g: GainNode; clip: Clip; from: number; at: number; rate: number }
-
-/** Plays the songs: softly in the menu, the first beat exactly on "Go", a faster version for the last lap and a fanfare at the finish. */
+/** Plays the songs: softly in the menu, the big moment exactly on "Go", and everything a gear up for the last lap. */
 export class Music {
-  /** Semitones the song has moved up: one on the last lap, for songs without a faster version. */
+  /** Semitones the song has moved up: one on the last lap. */
   lift = 0;
-  private track: Track = TRACKS.coast; private deck: Deck | null = null; private wanted: Clip | null = null; private tone: BiquadFilterNode; private level: GainNode; private order = 0; private files = new Map<string, Promise<AudioBuffer>>();
+  private track: Track = TRACKS.coast; private deck: { src: AudioBufferSourceNode; g: GainNode } | null = null; private menu = false; private tone: BiquadFilterNode; private level: GainNode; private order = 0; private files = new Map<string, Promise<AudioBuffer>>();
 
   constructor(private c: BaseAudioContext, readonly out: GainNode, private kit: Kit) {
     this.tone = c.createBiquadFilter(); this.tone.type = 'lowpass'; this.tone.frequency.value = 20000; this.tone.Q.value = 0.5; this.level = c.createGain(); this.level.gain.value = 0.6; this.tone.connect(this.level).connect(out);
   }
   get playing() { return this.track; }
 
-  calm() { this.lift = 0; if (this.wanted !== MENU) this.play(MENU, START, this.c.currentTime + 0.05, 1, 0.6); }
+  calm() { if (this.menu) return; this.menu = true; this.lift = 0; this.play(MENU, LEAD, this.c.currentTime + 0.05, 0.6); }
   /** A race starts at `at`: a rush of air through the countdown, then the song. */
   drop(id: CourseId, at: number) {
-    const now = this.c.currentTime, t = (this.track = TRACKS[id]); this.lift = 0; this.stop(Math.min(0.8, (at - now) / 2)); if (at - now > 0.6) this.riser(Math.max(now, at - 2.4), at);
-    this.play(t.race, START, at, 1, 0.004); if (t.last) void this.file(t.race).then(() => { if (this.track === t) return this.file(t.last!); }).catch(() => {});
+    const now = this.c.currentTime, t = (this.track = TRACKS[id]); this.menu = false; this.lift = 0; this.stop(Math.min(0.8, (at - now) / 2)); if (at - now > 0.6) this.riser(Math.max(now, at - 2.4), at);
+    this.play(t, t.go, at, 0.004);
   }
-  /** The last lap changes on the next beat, so nobody trips. */
-  lastLap() {
-    const t = this.track, d = this.deck, now = this.c.currentTime + 0.03; let at = now;
-    if (d) { const beat = 60 / d.clip.bpm, pos = (now - d.at) * d.rate + d.from - START; at = now + (Math.ceil(pos / beat) * beat - pos) / d.rate; }
-    if (t.last) { this.play(t.last, START, at, 1, 0.004); return; }
-    this.lift = 1; this.play(t.race, START, at, 2 ** (1 / 12), 0.004);
-  }
-  finish(first: boolean) { this.lift = 0; this.play(first ? FINISH.first : FINISH.other, START, this.c.currentTime + 0.05, 1, 0.004); }
+  /** The song winds up a semitone, faster and higher, without missing a beat. */
+  lastLap() { this.lift = 1; this.pace(); }
+  /** Over the line: the song eases back while the crowd cheers. */
+  finish() { this.lift = 0; this.pace(); }
+  private pace() { this.deck?.src.playbackRate.setTargetAtTime(2 ** (this.lift / 12), this.c.currentTime, 0.12); }
 
-  /** Fetch and unpack a song. Three stay ready; unpacked at 32 kHz each takes about 25 MB. */
-  private file(k: Clip) {
-    let f = this.files.get(k.file); if (f) { this.files.delete(k.file); this.files.set(k.file, f); return f; }
-    f = fetch(k.file).then((r) => { if (!r.ok) throw new Error(`Music: ${r.status}`); return r.arrayBuffer(); }).then((b) => new OfflineAudioContext(2, 1, 32000).decodeAudioData(b)); this.files.set(k.file, f); f.catch(() => this.files.delete(k.file));
-    while (this.files.size > 3) this.files.delete(this.files.keys().next().value!); return f;
+  /** Fetch and unpack a song. Two stay ready; unpacked at 32 kHz each takes up to 30 MB. */
+  private file(t: Track) {
+    let f = this.files.get(t.file); if (f) { this.files.delete(t.file); this.files.set(t.file, f); return f; }
+    f = fetch(t.file).then((r) => { if (!r.ok) throw new Error(`Music: ${r.status}`); return r.arrayBuffer(); }).then((b) => new OfflineAudioContext(2, 1, 32000).decodeAudioData(b)); this.files.set(t.file, f); f.catch(() => this.files.delete(t.file));
+    while (this.files.size > 2) this.files.delete(this.files.keys().next().value!); return f;
   }
-  private play(k: Clip, from: number, at: number, rate: number, fade: number) {
-    const n = ++this.order, c = this.c; this.wanted = k;
-    this.file(k).then((buffer) => {
-      if (n !== this.order) return; const now = c.currentTime, start = Math.max(at, now + 0.01), src = c.createBufferSource(), g = c.createGain(), pos = wrap(k, from, (start - at) * rate); // a late file joins where the song would be by now
-      src.buffer = buffer; src.loop = true; [src.loopStart, src.loopEnd] = k.loop; src.playbackRate.value = rate; if (start > at) fade = Math.max(fade, 0.2);
-      g.gain.setValueAtTime(0, start); g.gain.linearRampToValueAtTime(1, start + fade); src.connect(g).connect(this.tone); src.start(start, pos); this.end(start, Math.max(0.02, fade)); this.deck = { src, g, clip: k, from: pos, at: start, rate };
-    }).catch(() => { if (n === this.order) this.wanted = null; /* no connection: the race goes on without music */ });
+  private play(t: Track, from: number, at: number, fade: number) {
+    const n = ++this.order, c = this.c;
+    this.file(t).then((buffer) => {
+      if (n !== this.order) return; const now = c.currentTime, start = Math.max(at, now + 0.01), src = c.createBufferSource(), g = c.createGain(); if (start > at) fade = Math.max(fade, 0.2);
+      src.buffer = buffer; src.loop = true; src.loopStart = LEAD; src.loopEnd = t.end; src.playbackRate.value = 2 ** (this.lift / 12);
+      g.gain.setValueAtTime(0, start); g.gain.linearRampToValueAtTime(1, start + fade); src.connect(g).connect(this.tone); src.start(start, wrap(t, from, start - at)); // a late file joins where the song would be by now
+      this.end(start, Math.max(0.02, fade)); this.deck = { src, g };
+    }).catch(() => { if (n === this.order) this.menu = false; /* no connection: the race goes on without music */ });
   }
   private end(at: number, fade: number) { const d = this.deck; if (!d) return; d.g.gain.setTargetAtTime(0, at, fade / 3); d.src.stop(at + fade * 2); this.deck = null; }
   private stop(fade: number) { this.order++; this.end(this.c.currentTime, Math.max(0.02, fade)); }

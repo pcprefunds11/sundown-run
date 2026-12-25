@@ -135,7 +135,7 @@ export class Sound {
   /** Thump, cloth on tarmac, and the board clattering away. */
   crash() { this.sweep(110, 38, 0.45, 0.6); this.burst(260, 120, 0.25, 0.7); this.burst(1700, 420, 1.1, 0.28, 0.05, 0, 0.6); for (let i = 0, t = 0.18; i < 6; i++, t += 0.09 + Math.random() * 0.14) { const f = 260 + Math.random() * 380, side = 0.2 + i * 0.12; this.sweep(f, f * 0.8, 0.07, 0.2 / (1 + i * 0.4), t, side, 'triangle'); this.burst(1500, 700, 0.04, 0.2 / (1 + i * 0.4), t, side); } }
   finish(won: boolean) {
-    if (!this.ctx) return; this.music.finish(won); this.crowd(won ? 1 : 0.35);
+    if (!this.ctx) return; this.music.finish(); (won ? [0, 2, 4, 7, 9, 11] : [4, 2, 0]).forEach((s, i) => this.tone(this.note(s) / (won ? 1 : 2), 0.9, 0.1, i * 0.1)); this.crowd(won ? 1 : 0.35);
   }
   private crowd(k: number) {
     const c = this.ctx!, t = c.currentTime; for (const [f, q, v] of [[620, 2.5, 0.3], [1150, 3, 0.24], [2500, 1.5, 0.07]]) { const l = c.createGain(), s = c.createBufferSource(), b = c.createBiquadFilter(); s.buffer = this.kit.noise; s.loop = true; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f * 0.85, t); b.frequency.linearRampToValueAtTime(f * 1.12, t + 0.7); b.frequency.linearRampToValueAtTime(f * 0.9, t + 3); l.gain.setValueAtTime(0, t); l.gain.linearRampToValueAtTime(v * k, t + 0.35); l.gain.setTargetAtTime(0, t + 1.2, 0.8); s.connect(b).connect(l).connect(this.out); s.start(t, Math.random()); s.stop(t + 5); }

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { COURSES, COURSE_LIST, type CourseId } from './core/courses';
 import { clamp01, damp } from './core/math';
 import { Sound, type Passing } from './game/audio';
+import { CREDITS, SONGS } from './game/tracks';
 import { Controls } from './game/input';
 import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input, type Rider } from './game/physics';
 import { RIVALS, computerRiders, cpuSkill, driveRival, laneFor } from './game/rivals';
@@ -35,6 +36,7 @@ const picture = (c: CourseId) => pictures[`./assets/maps/${c}.webp`];
 const params = new URLSearchParams(location.search);
 const online = !import.meta.env.VITE_SOLO;
 
+const out = (text: string, href: string) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
 class Game {
   stage: Stage; hud = new Hud(); sound = new Sound(save.muted, save); controls: Controls;
   mode: Mode = 'menu'; paused = false;
@@ -312,7 +314,10 @@ class Game {
       h('div', { class: 'row', style: 'align-items:end;gap:18px' },
         h('label', {}, 'Your name', h('input', { id: 'name', maxlength: 14, value: save.name, placeholder: 'Rider', autocomplete: 'off', oninput: (e: Event) => store({ name: (e.target as HTMLInputElement).value }) })),
         h('label', {}, 'Rider', h('div', { class: 'shirts' }, ...LOOKS.map((l, i) => h('button', { type: 'button', style: `background:linear-gradient(${l.shirt} 62%,${l.stripe} 62%)`, 'aria-label': `Rider ${i + 1}`, 'aria-pressed': save.look === i, onclick: () => { store({ look: i }); this.stage.removeRider('me'); this.show('menu'); } }))))),
-      h('div', { class: 'grow' }), this.keys(), this.settings());
+      h('div', { class: 'grow' }), this.keys(), this.settings(), this.credits());
+  }
+  private credits() {
+    return h('details', { class: 'credits' }, h('summary', {}, 'Music credits'), ...CREDITS.map((c) => h('p', {}, Object.values(SONGS).filter((t) => t.by === c.by).map((t) => t.title).join(', '), ' by ', out(c.by, c.link), ', ', out(c.licence, c.terms), ', edited')));
   }
   private keys() {
     return h('div', {}, h('div', { class: 'keys' }, ...([['A D', 'steer'], ['W', 'tuck'], ['S', 'slide'], ['Shift', 'nitro'], ['R', 'restart']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t))),
