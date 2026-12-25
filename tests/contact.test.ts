@@ -28,6 +28,7 @@ describe('riders touching', () => {
   it('the harder the hit, the more it shakes, up to the fall', () => {
     const shakes = [1, 2, 3, 4].map((dv) => meet(rider(0, 0, 20 + dv), rider(3, 0, 20)).shake); for (let i = 1; i < shakes.length; i++) expect(shakes[i]).toBeGreaterThan(shakes[i - 1]);
   });
+  it('packed together at the start they only shake', () => { const a = rider(0, 0, 32), b = rider(2, 0, 20), e = new Encounter(); let got: Meeting | null = null; for (let t = 0; t < 0.5; t += DT) { a.s += a.v * DT; b.s += b.v * DT; got ??= e.step(a, b, 0.5, DT, undefined, true); } expect(got?.kind).toBe('touch'); expect(a.crash + b.crash).toBe(0); expect(a.wobble).toBeLessThanOrEqual(1); });
   it('the shaking ends by itself', () => { const r = rider(0, 0, 20); r.wobble = 1; for (let t = 0; t < 1 / TUNE.bumpCalm + 0.05; t += DT) steady(r, DT); expect(r.wobble).toBe(0); });
   it('passing with room to spare is no meeting, passing closely is one without shaking', () => {
     expect(meet(rider(0, 0, 26), rider(3, 2.4, 20)).got).toEqual([]);

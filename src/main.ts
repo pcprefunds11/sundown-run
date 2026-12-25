@@ -9,7 +9,7 @@ import { clamp01, damp } from './core/math';
 import { Sound, type Passing } from './game/audio';
 import { CREDITS, SONGS } from './game/tracks';
 import { Chatter, type Mood } from './game/chatter';
-import { Encounter, keepApart, type Meeting } from './game/contact';
+import { Encounter, SCRAMBLE, keepApart, type Meeting } from './game/contact';
 import { Controls } from './game/input';
 import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, steady, stepRider, type Input, type Rider } from './game/physics';
 import { RIVALS, computerRiders, cpuSkill, driveRival, laneFor } from './game/rivals';
@@ -220,7 +220,7 @@ class Game {
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
       const a = all[i], b = all[j]; if ((!a.mine && !b.mine) || Math.abs(a.r.s - b.r.s) > 40) continue; const share = !a.mine ? 0 : !b.mine ? 1 : i === 0 ? 0.35 : 0.5;
       if (a.done || b.done) { keepApart(a.r, b.r, share, STEP); continue; }
-      const key = a.id + ' ' + b.id; let e = this.meetings.get(key); if (!e) this.meetings.set(key, (e = new Encounter())); const m = e.step(a.r, b.r, share, STEP, { a: a.mine, b: b.mine }); if (m) this.react(m, a.id, b.id);
+      const key = a.id + ' ' + b.id; let e = this.meetings.get(key); if (!e) this.meetings.set(key, (e = new Encounter())); const m = e.step(a.r, b.r, share, STEP, { a: a.mine, b: b.mine }, this.t < SCRAMBLE); if (m) this.react(m, a.id, b.id);
     }
   }
   private react(m: Meeting, a: string, b: string) {

@@ -16,7 +16,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 
 - **Race now:** joins you with strangers who want to race, up to 4 riders. Others have 10 seconds to join; it starts sooner when all four places are taken. Computer riders, marked CPU, take the empty places, and all of them when there is no connection.
 - **Steering always wins:** come into a bend too fast and steer, and the rider stands up and brakes instead of sliding off. It costs speed, so letting go of Tuck or using Slide in time is still quicker.
-- **Riders are solid:** nobody rides through anybody. A light touch shakes both of you and somebody has something to say about it; the harder the hit, the more it shakes, and a really hard one throws both off. Computer riders try to keep their distance. How hard is too hard is one number, `bumpFall` in `src/game/physics.ts`.
+- **Riders are solid:** nobody rides through anybody. A light touch shakes both of you and somebody has something to say about it; the harder the hit, the more it shakes, and a really hard one throws both off (not in the first seconds, while everybody is still packed together). Computer riders try to keep their distance. How hard is too hard is one number, `bumpFall` in `src/game/physics.ts`.
 - **Friends:** *Make a room* gives a code and link. The same 10 seconds begin when the host presses Start. No computer riders here.
 - **One against one:** four rivals. Beat one to unlock the next.
 - **Laps:** a race is three runs down the hill. Crossing the line takes you back to the top at the same speed, and the music goes up a gear for the last lap.

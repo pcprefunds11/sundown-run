@@ -16,7 +16,7 @@ export const TUNE = {
   startSpeed: 6,
   // Riders touching. `bumpFall` is how hard, in m/s of impact, throws both off their boards; less than that only shakes them.
   // Shoving on and on adds up: `bumpPress` is how fast. The shaking is over after 1 / `bumpCalm` seconds.
-  bumpFall: 6, bumpPress: 0.7, bumpCalm: 0.75,
+  bumpFall: 6, bumpPress: 0.4, bumpCalm: 0.75,
   // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
   boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
 };

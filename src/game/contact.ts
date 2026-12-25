@@ -45,6 +45,8 @@ export function impact(a: Rider, b: Rider) {
 
 export interface Meeting { kind: 'touch' | 'close' | 'fall'; /** 0 a light touch, 1 enough to fall */ hard: number; /** the first of the two came from behind */ fromBehind: boolean }
 
+/** Seconds after the start in which the riders are still packed together: they only shake. */
+export const SCRAMBLE = 6;
 /** Seconds after getting up in which nobody can knock a rider down again. */
 const UP_AGAIN = 2.5;
 
@@ -52,7 +54,7 @@ const UP_AGAIN = 2.5;
 export class Encounter {
   private apart = 9; private since = 9; private held = 0; private rest = 0; private was = NaN; private last = 0; private news = 9; private lay = false; private up = 9;
   /** `mine`: which of the two this browser moves. The other one's own browser decides about its falls. */
-  step(a: Rider, b: Rider, share: number, dt: number, mine: { a: boolean; b: boolean } = { a: true, b: true }): Meeting | null {
+  step(a: Rider, b: Rider, share: number, dt: number, mine: { a: boolean; b: boolean } = { a: true, b: true }, scramble = false): Meeting | null {
     const ds = b.s - a.s, before = Number.isNaN(this.was) ? ds : this.was, hit = impact(a, b) / TUNE.bumpFall, down = a.crash > 0 || b.crash > 0; this.up = down ? 0 : this.up + dt; const spared = this.up < UP_AGAIN || a.safe > 0 || b.safe > 0;
     this.was = ds; this.rest -= dt; const { deep, press } = keepApart(a, b, share, dt), fall = (): Meeting => { if (mine.a) crashRider(a); if (mine.b) crashRider(b); this.rest = 3; this.last = 0; return { kind: 'fall', hard: 1, fromBehind: ds > 0.3 }; };
     const one = a.crash > 0 !== b.crash > 0; this.since += dt;
@@ -70,7 +72,7 @@ export class Encounter {
     if (spared) return null; this.since = 0;
     if (fresh) { const right = b.d > a.d; if (!a.wobble) a.sway = right ? Math.PI : 0; if (!b.wobble) b.sway = right ? 0 : Math.PI; } // both tip away from each other first
     const add = fresh ? 0.22 + hit : this.held > 0.25 ? (press * TUNE.bumpPress) / TUNE.bumpFall : 0; if (fresh) this.last = add;
-    a.wobble += add; b.wobble += add; if (Math.max(a.wobble, b.wobble) >= 1.22) return fall();
+    a.wobble += add; b.wobble += add; if (!scramble && Math.max(a.wobble, b.wobble) >= 1.22) return fall();
     a.wobble = Math.min(a.wobble, 1); b.wobble = Math.min(b.wobble, 1); if (!fresh || this.rest > 0) return null;
     this.rest = 1.2; return { kind: 'touch', hard: clamp01(hit), fromBehind: ds > 0.3 };
   }
