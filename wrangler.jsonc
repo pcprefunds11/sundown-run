@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers: serves the built game as plain files, no server code. See README, "Cloudflare".
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "sundown-run",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Builds the game even when the build command in the dashboard is left empty.
+  "build": { "command": "npm run build" },
+  "assets": { "directory": "./dist" }
+}

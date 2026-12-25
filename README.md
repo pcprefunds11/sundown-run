@@ -46,9 +46,9 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 Every push to `main` runs the tests, builds the game and publishes it with GitHub Pages (`.github/workflows/deploy.yml`).
 Publishing starts once the repository is public (GitHub Pages needs that on the free plan) and **Settings → Pages → Source** is set to **GitHub Actions**. While it is private, only the tests and build run.
 
-### Cloudflare Pages (optional second address, free)
+### Cloudflare (optional second address, free)
 
-Cloudflare can build the same repository and serve it from its own address. In its dashboard: **Workers & Pages → Create application → Pages → Connect to Git**, choose `sundown-run`, build command `npm run build`, output directory `dist`. `.node-version` and `public/_headers` are there for it. Every push to `main` then updates both addresses, and players on either one meet each other in online races.
+Cloudflare can build the same repository and serve it from its own address. In its dashboard, open **Workers & Pages → Create application**, connect GitHub and choose `sundown-run`. `wrangler.jsonc` tells it how to build and what to serve, `.node-version` sets the Node version, and `public/_headers` lets browsers keep the game files. The project there must be called `sundown-run`, like the name in `wrangler.jsonc`. Every push to `main` then updates both addresses, and players on either one meet each other in online races.
 
 ## Development
 
