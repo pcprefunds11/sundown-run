@@ -8,8 +8,10 @@ import { COURSES, COURSE_LIST, type CourseId } from './core/courses';
 import { clamp01, damp } from './core/math';
 import { Sound, type Passing } from './game/audio';
 import { CREDITS, SONGS } from './game/tracks';
+import { Chatter, type Mood } from './game/chatter';
+import { Encounter, keepApart, type Meeting } from './game/contact';
 import { Controls } from './game/input';
-import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input, type Rider } from './game/physics';
+import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, steady, stepRider, type Input, type Rider } from './game/physics';
 import { RIVALS, computerRiders, cpuSkill, driveRival, laneFor } from './game/rivals';
 import { better, medalFor, medalTimes, type Medal } from './game/medals';
 import { Scoring, ending, parTime } from './game/scoring';
@@ -26,6 +28,8 @@ import { save, store } from './ui/save';
 const STEP = 1 / 120;
 type Mode = 'menu' | 'race' | 'done';
 interface Other { id: string; name: string; look: number; r: Rider; pose: Pose | null; at: number; finish: number | null; tag: HTMLElement }
+/** Something a rider calls out, from one race time to another. */
+interface Shout { text: string; from: number; until: number }
 
 /** A rider this browser drives by itself. */
 interface Cpu { id: string; skill: number; r: Rider; input: Input; finish: number | null }
@@ -47,6 +51,7 @@ class Game {
   duel: number | null = null;
   others = new Map<string, Other>(); room: Room | null = null; results: Finish[] = []; grid: PlayerInfo[] = [];
   private acc = 0; private last = 0; private angle = 0; private count = 9; private sendIn = 0; private startAt = 0; private screen: 'menu' | 'room' | 'pause' | 'result' | 'busy' | '' = '';
+  private meetings = new Map<string, Encounter>(); private chatter = new Chatter(); private shouts = new Map<string, Shout>(); private quiet = 0; private myTag = h('div', {}, h('b', { class: 'say' }));
   /** The page stood still for a moment while an online race went on. */
   private away = false; private coast = 0; private error = ''; private notice = ''; private lapAt = 0;
 
@@ -64,7 +69,7 @@ class Game {
     $('t-pause').addEventListener('click', () => this.pause(true));
     for (const e of ['pointerdown', 'pointerup', 'touchend']) addEventListener(e, () => this.sound.unlock()); addEventListener('keydown', (e) => this.key(e));
     document.addEventListener('visibilitychange', () => { this.sound.sleep(document.hidden); if (document.hidden && this.mode === 'race' && !this.room) this.pause(true); });
-    addEventListener('pagehide', () => this.room?.leave());
+    $('tags').append(this.myTag); addEventListener('pagehide', () => this.room?.leave());
     this.load(save.course);
   }
 
@@ -76,7 +81,7 @@ class Game {
   private begin(c: CourseId, seed: number, lane: number, inSecs: number) {
     this.startAt = performance.now() + inSecs * 1000; this.seed = seed; if (c !== this.course) this.stage.setCourse(c);
     this.traffic = new Traffic(this.track, seed); this.stage.setTraffic(this.traffic);
-    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs) + 1; this.acc = 0; this.coast = 0; this.lapAt = 0; this.hud.lap(0, LAPS);
+    this.me = newRider(lane); this.scoring = new Scoring(); this.finish = null; this.results = []; this.t = -inSecs; this.count = Math.ceil(inSecs) + 1; this.acc = 0; this.coast = 0; this.lapAt = 0; this.meetings.clear(); this.shouts.clear(); this.quiet = 0; this.hud.lap(0, LAPS);
     this.mode = 'race'; this.paused = false; this.controls.clear(); this.hud.best(save.best[c]?.time); this.hud.place(''); this.hud.big(''); this.show(''); this.sound.drop(c, this.room ? (this.startAt - performance.now()) / 1000 : inSecs);
   }
   solo(i = Math.min(save.beaten, RIVALS.length - 1), c: CourseId = save.course) {
@@ -94,7 +99,7 @@ class Game {
   private again(c: CourseId = this.course) { if (this.duel === null) this.pack(c); else this.solo(this.duel, c); }
   private addCpu(id: string, name: string, look: number, skill: number, lane: number, s = 0) { const r = newRider(laneFor(lane), s); this.cpus.push({ id, skill, r, input: { ...NO_INPUT }, finish: null }); this.addOther(id, name, look, r); }
   private addOther(id: string, name: string, look: number, r: Rider) {
-    const tag = h('div', {}, name); $('tags').append(tag);
+    const tag = h('div', {}, h('b', { class: 'say', hidden: true }), h('span', {}, name)); $('tags').append(tag);
     const o: Other = { id, name, look, r, pose: null, at: 0, finish: null, tag }; this.others.set(id, o); return o;
   }
   private dropOther(id: string) { const o = this.others.get(id); if (!o) return; o.tag.remove(); this.others.delete(id); this.stage.removeRider(id); }
@@ -186,7 +191,7 @@ class Game {
     if (this.finish === null) {
       let draft = 0; for (const o of this.others.values()) { const gap = o.r.s - me.s; if (gap > 1 && gap < 14 && Math.abs(o.r.d - me.d) < 1.1) draft = Math.max(draft, 1 - gap / 16); }
       const lap = me.lap, before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro;
-      if (this.away) driveRival(me, 0.4, track, traffic, t, this.input); // the phone was busy: keep to the road until it is back
+      if (this.away) driveRival(me, 0.4, track, traffic, t, this.input, this.near()); // the phone was busy: keep to the road until it is back
       stepRider(me, this.input, track, STEP, draft, true);
       if (traffic.hits(me, t)) crashRider(me);
       if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
@@ -197,16 +202,40 @@ class Game {
       this.coast += STEP; const stop = track.end - 130 - me.s; me.v = Math.max(0, damp(me.v, stop > 60 ? 11 : Math.max(0, stop * 0.16), 0.9, STEP));
       me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.boost = damp(me.boost, 0, 6, STEP); me.burning = false; me.crash = 0; me.s += me.v * STEP;
     }
-    for (const q of this.cpus) {
-      if (q.finish === null) { driveRival(q.r, q.skill, track, traffic, t, q.input); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (finished(q.r, track)) { q.finish = t; const o = this.others.get(q.id); if (o) o.finish = t; if (this.room) this.room.cpuDone({ id: q.id, time: t, points: 0 }); else this.events.done({ id: q.id, time: t, points: 0 }); } }
+    const near = this.near(); for (const q of this.cpus) {
+      if (q.finish === null) { driveRival(q.r, q.skill, track, traffic, t, q.input, near); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (finished(q.r, track)) { q.finish = t; const o = this.others.get(q.id); if (o) o.finish = t; if (this.room) this.room.cpuDone({ id: q.id, time: t, points: 0 }); else this.events.done({ id: q.id, time: t, points: 0 }); } }
       else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, laneFor(this.cpus.indexOf(q)) * 1.3, 0.6, STEP); }
     }
-    if (this.room) for (const o of this.others.values()) this.follow(o);
+    if (this.room) for (const o of this.others.values()) if (!this.cpus.some((q) => q.r === o.r)) this.follow(o);
+    this.meet();
   }
+  /** Where the touch buttons begin, for something that reaches this far to the right. */
+  private buttonsTop(right: number) { if ($('touch').hidden) return null; const b = $('t-nitro').getBoundingClientRect(); return right > b.left - 6 ? b.top - 8 : null; }
+  private near() { return [this.me, ...[...this.others.values()].map((o) => o.r)]; }
+
+  // ---- Riders among each other ----
+  /** Nobody rides through anybody. Every browser moves its own rider, and the host the computer riders. */
+  private meet() {
+    this.quiet -= STEP; const own = new Set(this.cpus.map((q) => q.r)), all = [{ id: 'me', r: this.me, mine: true, done: this.finish !== null }, ...[...this.others.values()].map((o) => ({ id: o.id, r: o.r, mine: own.has(o.r), done: o.finish !== null }))];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j]; if ((!a.mine && !b.mine) || Math.abs(a.r.s - b.r.s) > 40) continue; const share = !a.mine ? 0 : !b.mine ? 1 : i === 0 ? 0.35 : 0.5;
+      if (a.done || b.done) { keepApart(a.r, b.r, share, STEP); continue; }
+      const key = a.id + ' ' + b.id; let e = this.meetings.get(key); if (!e) this.meetings.set(key, (e = new Encounter())); const m = e.step(a.r, b.r, share, STEP, { a: a.mine, b: b.mine }); if (m) this.react(m, a.id, b.id);
+    }
+  }
+  private react(m: Meeting, a: string, b: string) {
+    const mine = a === 'me', seen = (id: string) => { if (id === 'me') return true; const r = this.others.get(id)!.r, gap = r.s - this.me.s; return gap > -0.8 && gap < 45; };
+    if (mine && m.kind !== 'close') { if (m.kind === 'touch') { this.sound.touch(m.hard); this.stage.bump(0.3 + 0.5 * m.hard); } else { this.sound.touch(1); this.sound.crash(); this.stage.bump(1); } navigator.vibrate?.(m.kind === 'fall' ? 220 : 35 + 60 * m.hard); }
+    if (m.kind !== 'fall' && this.quiet > 0) return; const [hit, came] = m.fromBehind ? [b, a] : [a, b], pick = (...ids: string[]) => ids.filter(seen)[Math.floor(Math.random() * ids.filter(seen).length)];
+    const tell = (id: string | undefined, mood: Mood, wait = 0) => { if (id) { this.shouts.set(id, { text: this.chatter.say(mood), from: this.t + wait, until: this.t + wait + 1.9 }); this.quiet = 2.6 + wait; } };
+    if (m.kind === 'fall') tell(pick(a, b), 'down', 0.35); else if (m.kind === 'close') tell(pick(a, b), 'close');
+    else if (Math.abs(this.gap(a, b)) < 0.6) tell(pick(a, b), 'rub'); else if (seen(hit)) { tell(hit, 'bumped'); if (seen(came) && Math.random() < 0.5) tell(came, 'sorry', 1); } else tell(pick(came), 'sorry');
+  }
+  private gap(a: string, b: string) { const at = (id: string) => (id === 'me' ? this.me : this.others.get(id)!.r).s; return at(b) - at(a); }
 
   /** Remote riders: carry on from their last message, easing towards it. */
   private follow(o: Other) {
-    const p = o.pose, r = o.r; if (!p) return; const age = Math.min(0.6, Math.max(0, this.t - p[0]));
+    const p = o.pose, r = o.r; steady(r, STEP); if (!p) return; const age = Math.min(0.6, Math.max(0, this.t - p[0]));
     const s = p[1] + p[3] * Math.cos(p[4]) * age, d = p[2] + p[3] * Math.sin(p[4]) * age;
     const at = ridden(r, this.track) + p[3] * STEP; r.v = p[3]; placeAt(r, Math.abs(s - at) > 12 ? s : damp(at, s, 7, STEP), this.track); r.d = damp(r.d, d, 9, STEP);
     r.psi = damp(r.psi, p[4], 9, STEP); r.lat = damp(r.lat, p[5], 9, STEP); r.slide = Math.abs(p[6]); if (p[6]) r.slideDir = Math.sign(p[6]); r.tuck = p[7]; r.push = p[8]; r.crash = p[9]; r.boost = clamp01(p[10]);
@@ -244,7 +273,7 @@ class Game {
     if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me, ridden(this.me, this.track))); if (this.room.isHost) for (const q of this.cpus) this.room.sendCpu(q.id, packPose(this.t, q.r, ridden(q.r, this.track))); }
   }
 
-  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, end, idle: wait }; }
+  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, wobble: r.wobble, sway: r.sway, end, idle: wait }; }
   private spot = new THREE.Vector3();
 
   private draw(dt: number) {
@@ -256,14 +285,22 @@ class Game {
     }
     stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
     stage.render(dt, Math.max(0, this.t), me.s);
-    const tags: { tag: HTMLElement; gap: number; half: number; x: number; y: number }[] = [];
+    const tags: { tag: HTMLElement; gap: number; half: number; tall: number; x: number; y: number }[] = [];
+    // A name over a rider, and above it what the rider calls out.
+    const label = (id: string, tag: HTMLElement, gap: number, name: string, p: THREE.Vector3) => {
+      const s = this.shouts.get(id), say = tag.firstElementChild as HTMLElement, words = s && this.t >= s.from && this.t < s.until ? s.text : ''; if (say.textContent !== words) say.textContent = words; say.hidden = !words;
+      const half = Math.max(name.length * 4.3, words ? words.length * 4.6 + 12 : 0); let x = ((p.x + 1) / 2) * innerWidth; if (words) x = Math.min(innerWidth - half - 6, Math.max(half + 6, x));
+      let y = ((1 - p.y) / 2) * innerHeight; const under = words ? this.buttonsTop(x + half) : null; if (under !== null) y = Math.min(y, under - (name ? 0 : 6)); // words never hide behind the buttons
+      tag.hidden = !name && !words; if (!tag.hidden) tags.push({ tag, gap, half, tall: (name ? 20 : 0) + (words ? 40 : 0), x, y });
+    };
+    label('me', this.myTag, 0, '', stage.rider('me', save.look).headAnchor.getWorldPosition(this.spot).project(stage.camera));
     for (const o of this.others.values()) {
       const gap = o.r.s - me.s, p = stage.rider(o.id, o.look).headAnchor.getWorldPosition(this.spot).project(stage.camera), on = p.z < 1 && gap > -1.5 && gap < 320 && Math.abs(p.x) < 1.1;
-      o.tag.hidden = !on; if (on) { const text = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name; if (o.tag.textContent !== text) o.tag.textContent = text; tags.push({ tag: o.tag, gap, half: text.length * 4.3, x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight }); }
+      o.tag.hidden = !on; if (on) { const text = gap > 25 ? `${o.name}  ${Math.round(gap)} m` : o.name, span = o.tag.lastElementChild!; if (span.textContent !== text) span.textContent = text; label(o.id, o.tag, gap, text, p); }
     }
     // Names of riders close together are stacked, the nearest one lowest, so that each can be read.
     tags.sort((a, b) => a.gap - b.gap).forEach((a, i) => {
-      for (let k = 0; k < i; k++) { const b = tags[k]; if (Math.abs(a.x - b.x) < a.half + b.half && Math.abs(a.y - b.y) < 20) { a.y = b.y - 20; k = -1; } }
+      for (let k = 0; k < i; k++) { const b = tags[k]; if (Math.abs(a.x - b.x) < a.half + b.half && a.y > b.y - b.tall && b.y > a.y - a.tall) { a.y = b.y - b.tall; k = -1; } }
       a.tag.style.transform = `translate(${a.x}px, ${a.y}px) translate(-50%, -100%)`;
     });
     if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? this.notice : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }

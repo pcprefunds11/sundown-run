@@ -31,6 +31,10 @@ b { font-weight: 700; }
 #place { left: 0; right: 0; top: calc(14px + var(--safe-t)); text-align: center; font-size: 22px; font-weight: 600; }
 #tags { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 #tags div { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px rgba(0,0,0,.7); will-change: transform; }
+.say { display: table; margin: 0 auto 7px; position: relative; padding: 5px 11px; border-radius: 14px; background: rgba(255,255,255,.95); color: #16202e; font-size: 16px; font-weight: 700; text-shadow: none; box-shadow: 0 2px 12px rgba(0,0,0,.25); transform-origin: 50% 100%; animation: say .16s ease-out; }
+.say::after { content: ''; position: absolute; left: 50%; bottom: -6px; margin-left: -7px; border: 7px solid transparent; border-top-color: rgba(255,255,255,.95); border-bottom: 0; }
+@keyframes say { from { transform: scale(.6); opacity: 0; } }
+#tags span { display: block; text-align: center; }
 #big { position: fixed; inset: 28% 0 auto; text-align: center; pointer-events: none; font: 700 clamp(80px, 17vw, 150px)/1 'Barlow Condensed', sans-serif; text-shadow: 0 3px 24px rgba(0,0,0,.35); }
 #big.pop { animation: pop .8s ease-out both; }
 @keyframes pop { from { transform: scale(1.35); opacity: 0; } 25% { transform: none; opacity: 1; } 75% { opacity: 1; } to { opacity: .0; } }

@@ -166,6 +166,8 @@ export class Sound {
   points(combo: number) { if (!this.ctx) return; const s = [0, 2, 4, 7, 9][combo - 1] ?? 0; this.tone(this.note(s), 0.14, 0.09); this.tone(this.note(s + 4), 0.3, 0.08, 0.07); if (combo > 2) this.tone(this.note(s + 7), 0.4, 0.06, 0.14); }
   ignite() { if (this.once('ignite', 0.62)) { this.sweep(120, 38, 0.6, 0.22); return; } this.sweep(150, 42, 0.5, 0.42); this.burst(500, 3800, 0.38, 0.4); this.sweep(420, 1500, 0.45, 0.03, 0.03, 0, 'sawtooth'); }
   full() { if (!this.ctx) return; this.tone(this.note(4), 0.12, 0.07); this.tone(this.note(7), 0.3, 0.08, 0.09); }
+  /** Two riders knock into each other: a dull thud, boards clacking, wheels chirping. `hard` 0 to 1. */
+  touch(hard: number) { if (!this.ctx) return; const k = 0.45 + 0.55 * hard; this.sweep(165, 62, 0.16, 0.5 * k); this.burst(520, 190, 0.1, 0.55 * k); for (const [i, t] of [0.02, 0.09, 0.17].entries()) if (i < 1 + 2 * k) { this.sweep(640 - i * 90, 470 - i * 80, 0.05, 0.2 * k, t, i * 0.2 - 0.2, 'triangle'); this.burst(1500, 800, 0.03, 0.22 * k, t); } this.burst(2100, 1500, 0.12 + 0.2 * hard, 0.13 * k, 0.05); }
   /** Thump, cloth on tarmac, and the board clattering away. */
   crash() { this.sweep(110, 38, 0.45, 0.6); this.burst(260, 120, 0.25, 0.7); this.burst(1700, 420, 1.1, 0.28, 0.05, 0, 0.6); for (let i = 0, t = 0.18; i < 6; i++, t += 0.09 + Math.random() * 0.14) { const f = 260 + Math.random() * 380, side = 0.2 + i * 0.12; this.sweep(f, f * 0.8, 0.07, 0.2 / (1 + i * 0.4), t, side, 'triangle'); this.burst(1500, 700, 0.04, 0.2 / (1 + i * 0.4), t, side); } }
   finish(won: boolean) {

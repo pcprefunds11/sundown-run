@@ -14,6 +14,9 @@ export const TUNE = {
   // Help for people: steering always wins over the bend, and pays for it with speed.
   aidFrom: 0.62, aidPull: 5, aidBrake: 1.15,
   startSpeed: 6,
+  // Riders touching. `bumpFall` is how hard, in m/s of impact, throws both off their boards; less than that only shakes them.
+  // Shoving on and on adds up: `bumpPress` is how fast. The shaking is over after 1 / `bumpCalm` seconds.
+  bumpFall: 6, bumpPress: 0.7, bumpCalm: 0.75,
   // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
   boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
 };
@@ -39,11 +42,13 @@ export interface Rider {
   nitro: number; boost: number; burning: boolean;
   /** seconds left on the ground, 0 = riding */
   crash: number; crashes: number;
+  /** shaken by another rider: 0 = steady, 1 = off the board; and where in the to and fro */
+  wobble: number; sway: number;
 }
 
 export const newRider = (d = 0, s = 0): Rider => ({
   lap: 0, safe: 0, s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
-  push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0,
+  push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0, wobble: 0, sway: 0,
 });
 
 /** Metres ridden since the start, over all laps. */
@@ -57,8 +62,10 @@ const f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
 
 export function crashRider(r: Rider) {
   if (r.crash > 0) return;
-  r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0; r.boost = 0; r.burning = false;
+  r.crash = TUNE.crashTime; r.crashes++; r.slide = 0; r.tuck = 0; r.boost = 0; r.burning = false; r.wobble = 0;
 }
+/** Finds the balance again after a bump. */
+export function steady(r: Rider, dt: number) { if (r.wobble <= 0) return; r.wobble = Math.max(0, r.wobble - TUNE.bumpCalm * dt); r.sway += 13 * dt; }
 
 /**
  * Advance one rider. Pure maths: the same code drives you and the rivals.
@@ -81,6 +88,7 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
     return;
   }
   r.steer = damp(r.steer, clamp(input.steer, -1, 1), 9, dt);
+  if (r.wobble > 0) { steady(r, dt); r.psi += r.wobble * 1.1 * Math.cos(r.sway) * dt; }
   const sliding = input.slide && r.v > 7;
   if (sliding && r.slide < 0.15) {
     r.slideDir = Math.abs(input.steer) > 0.15 ? Math.sign(input.steer) : Math.sign(f.curve) || r.slideDir;
