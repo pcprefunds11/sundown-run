@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Side, Theme } from '../core/courses';
+import type { Mound, Side, Theme } from '../core/courses';
 import { clamp01, fbm2, lerp, noise2, ridge2, smoothstep } from '../core/math';
 import { LEAD_IN, ROAD_HALF, type Track } from '../core/track';
 import { texture } from './assets';
@@ -12,7 +12,23 @@ export class Land {
   readonly theme: Theme;
   private q = { s: 0, d: 0, over: 0 };
   private p = { x: 0, y: 0, z: 0 };
-  constructor(readonly track: Track) { this.theme = track.course.theme; }
+  /** Hills of their own, placed in the world. */
+  readonly mounds: { x: number; z: number; h: number; r: number; kind: Mound['kind'] }[];
+  private west = Infinity; private north = 0;
+  constructor(readonly track: Track) {
+    this.theme = track.course.theme; const p = { x: 0, y: 0, z: 0 };
+    this.mounds = (this.theme.mounds ?? []).map((m) => { track.point(m.s, m.d, p); return { x: p.x, z: p.z, h: m.h, r: m.r, kind: m.kind }; });
+    for (let i = 0; i < track.n; i += 8) this.west = Math.min(this.west, track.x[i]); this.north = track.z[track.n - 1];
+  }
+
+  /** Ground kept free of trees: around a lighthouse or below a hill town. */
+  bare(x: number, z: number) { return this.mounds.some((m) => m.kind === 'dome' && Math.hypot(x - m.x, z - m.z) < Math.min(m.r * 0.92, m.r - 4)); }
+
+  /** The low country at the foot of the road, and the sea beyond it. */
+  lowland(x: number, z: number) {
+    const P = this.theme.plain!, w = Math.max(this.west - x - P.left, this.north - z - P.ahead) + (noise2(x * 0.0035, z * 0.0035) - 0.5) * 260 + (noise2(x * 0.017, z * 0.017) - 0.5) * 60;
+    return lerp(P.level + (fbm2(x * 0.004, z * 0.004, 3) - 0.4) * P.level * 1.1, -14, smoothstep(-10, 70, w));
+  }
 
   height(x: number, z: number) {
     const q = this.track.nearest(x, z, this.q);
@@ -44,7 +60,13 @@ export class Land {
     const level = y + (T.road.kerb ? 0.13 * clamp01(e / 0.3) : -Math.min(e, shelf || e) * 0.02);
     const hills = side.kind === 'sea' ? 0 : smoothstep(T.hills.from, T.hills.to, e) * (0.16 + ridge2(x * 0.0009 + 4, z * 0.0009, 6)) * T.hills.height;
     let h = this.shape(side, s, u, level, y, x, z, bump) + hills;
-    if (T.sea) {
+    if (T.plain) { const crest = side.kind === 'bank' || side.kind === 'retain' ? smoothstep(48, 48 + Math.max(150, (y - T.plain.level) * 1.5), e) : 0, fall = Math.max(crest, smoothstep(t.length - 40, t.end + 20, s) * smoothstep(20, 170, e), over ? smoothstep(0, 110, over) : 0); if (fall) h = lerp(h, this.lowland(x, z), fall); }
+    for (const m of this.mounds) {
+      const k = Math.hypot(x - m.x, z - m.z) / m.r; if (k >= 1.25) continue; const rough = fbm2(x * 0.03 + 9, z * 0.03, 4);
+      const f = m.kind === 'mesa' ? smoothstep(1.05, 0.82, k + (rough - 0.5) * 0.35) * (0.86 + rough * 0.2) + Math.max(0, 1.2 - k) * 0.12 : m.kind === 'peak' ? Math.pow(Math.max(0, 1 - k), 1.25) * (0.6 + 0.8 * ridge2(x * 0.008, z * 0.008, 5)) : (1 - Math.min(1, k * k)) ** 2 * (0.75 + rough * 0.5);
+      h += m.h * f * smoothstep(3, 3 + Math.min(60, m.h * 0.75), e);
+    }
+    if (T.sea && !T.plain) {
       if (T.left.kind === 'sea' && d > 0) { // the hillside opens to the sea at the end
         const fall = smoothstep(t.length + 30, t.end + 40, s) * smoothstep(0, 60, e);
         h = lerp(h, lerp(y * 0.35, -14, smoothstep(0, 300, e - 60)), fall);
@@ -60,6 +82,15 @@ export class Land {
     if (side.kind === 'sea') {
       const run = 20 + y * 1.15 + noise2(s * 0.012, 4) * 34, drop = smoothstep(0.02, 1, Math.max(0, u - 1) / run);
       return lerp(level, -14, drop) + bump * (1 - drop * 0.5);
+    }
+    if (side.kind === 'valley' && this.theme.plain) {
+      const run = Math.max(side.run ?? 170, (y - this.theme.plain.level) * 1.55), drop = smoothstep(0, 1, Math.max(0, u - 1) / run);
+      return lerp(level, this.lowland(x, z), drop) + bump * (1 + drop * 0.4) * (1 - drop * 0.75) + ridge2(x * 0.007, z * 0.007, 4) * 26 * smoothstep(20, 120, u) * (1 - drop);
+    }
+    if (side.kind === 'retain') return level + (u > 2.3 ? 3.4 : 0) + (hi * (1 - Math.exp(-Math.max(0, u - 1.6) / (hi * 0.9 + 2))) + Math.max(0, u - 1.6) * 0.22 + bump * 1.1) * smoothstep(2.3, 6, u);
+    if (side.kind === 'cliff') {
+      const foot = 33 + noise2(s * 0.011, 5) * 9 - noise2(s * 0.06, 8) * 4, face = smoothstep(foot, foot + 9, u), tall = lo + (hi - lo) * smoothstep(0.15, 0.7, noise2(s * 0.006, 7));
+      return level + Math.min(u, foot) * 0.24 + bump * 1.5 * (1 - face * 0.6) + tall * face * (0.93 + 0.1 * noise2(x * 0.09, z * 0.09)) + Math.max(0, u - foot) * 0.14;
     }
     if (side.kind === 'valley') {
       // Above a harbour town the slope runs all the way down to sea level.
@@ -96,11 +127,11 @@ export const CHUNK = 96;
 function groundMaterial(noise: THREE.Texture, T: Theme) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, envMapIntensity: 0.75 });
   const shrub = new THREE.Color(T.ground.shrub);
-  return patch(m, 'ground' + (T.road.kerb ? 'k' : ''), (s) => {
-    Object.assign(s.uniforms, { nz: { value: noise }, soil: { value: texture('soil') }, soilN: { value: texture('soil-n') }, rockT: { value: texture('rock') }, rockN: { value: texture('rock-n') }, shrubC: { value: shrub }, shrubs: { value: T.ground.shrubs } });
+  const F = T.forest; return patch(m, 'ground' + (T.road.kerb ? 'k' : '') + (T.canopy ? 'c' : '') + T.right.kind, (s) => {
+    Object.assign(s.uniforms, { nz: { value: noise }, soil: { value: texture('soil') }, soilN: { value: texture('soil-n') }, rockT: { value: texture('rock') }, rockN: { value: texture('rock-n') }, shrubC: { value: shrub }, shrubs: { value: T.ground.shrubs }, crownA: { value: new THREE.Color(F?.tint[0] ?? '#000') }, crownB: { value: new THREE.Color(F?.tint[1] ?? '#000') }, canopy: { value: T.canopy ?? 0 } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 info; varying vec3 vW, vN3, vI;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position,1.)).xyz; vN3 = normal; vI = info;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW, vN3, vI; uniform sampler2D nz, soil, soilN, rockT, rockN; uniform vec3 shrubC; uniform float shrubs; float gRock; vec2 gUv, gSide;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW, vN3, vI; uniform sampler2D nz, soil, soilN, rockT, rockN; uniform vec3 shrubC; uniform float shrubs; float gRock; vec2 gUv, gSide; vec3 gTree=vec3(0.); uniform vec3 crownA, crownB; uniform float canopy;')
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
         float dist=length(vW-cameraPosition), far=smoothstep(25.,140.,dist);
         vec4 b=texture2D(nz,vW.xz*.031), c=texture2D(nz,vW.xz*.0043);
@@ -110,16 +141,20 @@ function groundMaterial(noise: THREE.Texture, T: Theme) {
         float l=dot(mix(s1*s2*7.,s2*2.4,far),vec3(.3,.5,.2))*2.4;
         vec3 r1=texture2D(rockT,gSide*.16).rgb, r2=texture2D(rockT,gSide.yx*.037+.4).rgb;
         float rl=dot(mix(r1*r2*4.4,r2*2.1,far),vec3(.33));
-        float tex=mix(mix(l,1.,.3),rl*2.0,gRock);
+        ${T.right.kind === 'cliff' ? 'float rib=texture2D(nz,vec2(gSide.x*.085,gSide.y*.007)).r, rib2=texture2D(nz,vec2(gSide.x*.21+.3,gSide.y*.012)).g; rl*=.38+.95*rib*rib2*2.; ' : ''}float tex=mix(mix(l,1.,.3),rl*2.0,gRock);
         #ifdef PAVED
           float pave=smoothstep(3.75,3.7,vI.x); vec2 slab=abs(fract(vec2(vI.x*1.6,vI.y*1.6))-.5); float joint=smoothstep(.5,.47,max(slab.x,slab.y));
           tex=mix(tex,(.72+.3*b.r)*(.6+.4*mix(1.,joint,exp(-dist*.05)))*(.75+.4*c.g),pave);
         #endif
         diffuseColor.rgb *= clamp(tex,.15,2.4)*(.74+b.g*.52)*(.76+c.b*.48);
         float sh=smoothstep(.58,.66, b.r*.55+c.g*.5)*smoothstep(60.,190.,dist)*(1.-gRock*.6);
-        diffuseColor.rgb=mix(diffuseColor.rgb, shrubC*(.6+b.g*.8), sh*shrubs*smoothstep(.62,.34,dot(vColor.rgb,vec3(.33))));`)
+        diffuseColor.rgb=mix(diffuseColor.rgb, shrubC*(.6+b.g*.8), sh*shrubs*smoothstep(.62,.34,dot(vColor.rgb,vec3(.33))));
+        ${T.canopy ? `{ // woods seen from afar: a carpet of tree tops
+          float wood=smoothstep(90.,230.,dist)*smoothstep(16.,44.,vI.x)*smoothstep(.62-canopy*.42,.72-canopy*.36,c.g*.55+c.b*.45+(b.r-.5)*.35)*(1.-smoothstep(.5,.9,vI.z));
+          if(wood>.01){ vec2 q=vW.xz/8.5, i=floor(q), f_=fract(q), w=fwidth(q); float d1=9., id=0.; vec2 v1=vec2(0.); for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y), o=fract(sin(vec2(dot(i+g,vec2(127.1,311.7)),dot(i+g,vec2(269.5,183.3))))*43758.5453), v=g+o-f_; float dd=dot(v,v); if(dd<d1){ d1=dd; v1=v; id=fract(o.x*7.+o.y*3.); } }
+            float fine=smoothstep(1.1,.35,max(w.x,w.y)), top=mix(.62,1.18-1.25*sqrt(d1),fine); diffuseColor.rgb=mix(diffuseColor.rgb,mix(crownA,crownB,mix(.5,id,fine*.8+.1))*(.30+top)*(.62+b.g*.6),wood); gTree=vec3(-v1.x,0.,-v1.y)*1.1*wood*fine; } }` : ''}`)
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-        { vec2 g=(texture2D(soilN,vW.xz*.42).xy*2.-1.)*.9; vec3 bump=vec3(g.x,0.,g.y);
+        { vec2 g=(texture2D(soilN,vW.xz*.42).xy*2.-1.)*.9; vec3 bump=vec3(g.x,0.,g.y)+gTree;
           vec2 k=(texture2D(rockN,gSide*.16).xy*2.-1.)*1.5; vec3 rb=an.x>an.z?vec3(0.,k.y,k.x):vec3(k.x,k.y,0.);
           #ifdef PAVED
             bump*=smoothstep(3.7,3.8,vI.x);
@@ -132,6 +167,16 @@ function groundMaterial(noise: THREE.Texture, T: Theme) {
 const STRIP = 4;
 /** Corner points of the ground beside the road: rows along it, columns across it. */
 export function strip(land: Land) {
+  let made = strips.get(land); if (!made) strips.set(land, (made = shapeStrip(land))); return made;
+}
+const strips = new WeakMap<Land, ReturnType<typeof shapeStrip>>();
+/** The ground exactly as it is drawn: a point between the corners of the strip. `e` is metres beyond the edge of the road. */
+export function onStrip(land: Land, s: number, side: number, e: number, out: THREE.Vector3) {
+  const { pos, rows, W } = strip(land), a = Math.max(0, Math.min(rows - 1.001, (s + LEAD_IN) / STRIP)), r = Math.floor(a), t = a - r; let k = 0; while (k < COLS.length - 2 && COLS[k + 1] < e) k++;
+  const u = clamp01((e - COLS[k]) / (COLS[k + 1] - COLS[k])), j = (i: number) => (side > 0 ? COLS.length + i : COLS.length - 1 - i), at = (rr: number, i: number, c: number) => pos[(rr * W + j(i)) * 3 + c];
+  const f = (c: number) => lerp(lerp(at(r, k, c), at(r, k + 1, c), u), lerp(at(r + 1, k, c), at(r + 1, k + 1, c), u), t); return out.set(f(0), f(1), f(2));
+}
+function shapeStrip(land: Land) {
   const track = land.track, p = { x: 0, y: 0, z: 0 }, q = { s: 0, d: 0, over: 0 }, W = LAT.length, rows = Math.floor((track.end + LEAD_IN - 4) / STRIP) + 1, pos = new Float32Array(rows * W * 3);
   // One column past the meeting line stays level, so that the crest between two stretches has no notches.
   const gap = LAT.map((_, j) => 0.5 + Math.abs(LAT[j]) - Math.min(Math.abs(LAT[j]), Math.abs(LAT[j - 1] ?? 1e9), Math.abs(LAT[j + 1] ?? 1e9)));
@@ -148,7 +193,7 @@ export function strip(land: Land) {
 export function buildLand(land: Land, noise: THREE.Texture) {
   const group = new THREE.Group(), track = land.track, T = land.theme, G = T.ground, C = (x: string) => new THREE.Color(x);
   const mat = groundMaterial(noise, T);
-  const base = C(G.base), alt = C(G.alt), dirt = C(G.dirt), verge = C(G.verge), rock = C(G.rock), green = C(G.green), snow = C('#dfe8f0'), wall = T.right.kind === 'wall';
+  const base = C(G.base), alt = C(G.alt), dirt = C(G.dirt), verge = C(G.verge), rock = C(G.rock), green = C(G.green), snow = C('#dfe8f0'), wall = T.right.kind === 'wall' || T.right.kind === 'cliff';
   const c = new THREE.Color(), end = track.course.endHeight;
   const colour = (h: number, slope: number, e: number, right: boolean, x: number, z: number) => {
     const n = noise2(x * 0.05, z * 0.05), m = noise2(x * 0.012 + 7, z * 0.012);

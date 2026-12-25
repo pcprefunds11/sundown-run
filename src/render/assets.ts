@@ -1,10 +1,15 @@
 import * as THREE from 'three';
+import type { VehicleKind } from '../core/courses';
 
 const urls = import.meta.glob('../assets/*.{webp,bin}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const url = (file: string) => { const u = urls[`../assets/${file}`]; if (!u) throw new Error(`Missing file ${file}`); return u; };
 
 export type BodyKind = 'm' | 'f';
 export interface Body { parts: Record<string, THREE.BufferGeometry>; joints: Record<string, [number, number, number]> }
+
+/** A vehicle: painted body, see-through glass, where the plates go and what it stands on. `kind` holds material, corner shade, axle position and wheel radius (0 = does not turn). */
+export interface VehicleModel { body: THREE.BufferGeometry; glass: THREE.BufferGeometry; plates: [number, number, number, number, number, number][]; wheels: number[]; radius: number; /** half length, half width */ size: [number, number]; mid: number }
+export const vehicles = {} as Record<VehicleKind, VehicleModel>;
 
 const images = new Map<string, HTMLImageElement>();
 export const bodies = {} as Record<BodyKind, Body>;
@@ -35,11 +40,25 @@ function readBody(buf: ArrayBuffer): Body {
   return { parts, joints: meta.joints };
 }
 
+function readVehicle(buf: ArrayBuffer): VehicleModel {
+  const size = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, size))) as { n: number; g: number; i: number; lo: number[]; hi: number[]; plates: VehicleModel['plates']; wheels: [number[], number]; size: [number, number]; mid: number } & Record<`at_${string}`, number>;
+  const base = 4 + size, { n, g } = h, q = new Uint16Array(buf, base + h.at_pos, n * 3), pos = new Float32Array(n * 3), ao = new Uint8Array(buf, base + h.at_ao, n), mat = new Uint8Array(buf, base + h.at_mat, n), whl = new Uint8Array(buf, base + h.at_whl, n), kind = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) pos[i * 3 + k] = h.lo[k] + (q[i * 3 + k] / 65535) * (h.hi[k] - h.lo[k]);
+    kind.set([mat[i], ao[i] / 255, whl[i] ? h.wheels[0][whl[i] - 1] : 0, whl[i] ? h.wheels[1] : 0], i * 4);
+  }
+  const body = new THREE.BufferGeometry(), glass = new THREE.BufferGeometry();
+  body.setAttribute('position', new THREE.BufferAttribute(pos, 3)); body.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(buf, base + h.at_nor, n * 3), (v) => v / 127), 3)); body.setAttribute('kind', new THREE.BufferAttribute(kind, 4)); body.setIndex(new THREE.BufferAttribute(new Uint16Array(buf, base + h.at_idx, h.i), 1));
+  glass.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, base + h.at_gpos, g * 3), 3)); glass.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(buf, base + h.at_gnor, g * 3), (v) => v / 127), 3));
+  return { body, glass, plates: h.plates, wheels: h.wheels[0], radius: h.wheels[1], size: h.size, mid: h.mid };
+}
+
 /** Loads every picture and model. Call once, before building the stage. */
 export async function loadAssets(progress: (part: number) => void = () => {}) {
   const files = Object.keys(urls).map((k) => k.slice(k.lastIndexOf('/') + 1)); let done = 0;
   await Promise.all(files.map(async (f) => {
-    if (f.endsWith('.bin')) bodies[f.includes('-f') ? 'f' : 'm'] = readBody(await bytes(url(f)));
+    if (f.startsWith('car-')) vehicles[f.slice(4, -4) as VehicleKind] = readVehicle(await bytes(url(f)));
+    else if (f.endsWith('.bin')) bodies[f.includes('-f') ? 'f' : 'm'] = readBody(await bytes(url(f)));
     else { const i = new Image(); i.src = url(f); await i.decode(); images.set(f.replace('.webp', ''), i); }
     progress(++done / files.length);
   }));

@@ -3,13 +3,18 @@ import type { CourseId } from '../core/courses';
 import { damp, lerp, smoothstep } from '../core/math';
 import { Track, type Frame } from '../core/track';
 import type { Traffic } from '../game/traffic';
+import { buildGuards } from './barriers';
+import { Birds } from './birds';
 import { Cars } from './cars';
+import { buildCrags } from './crags';
 import { Land, buildLand } from './land';
 import { makeOcean } from './ocean';
 import { buildForest, buildGrass, buildRocks, buildScrub, buildTrees } from './plants';
 import { Post } from './post';
 import { buildFlags, buildPoles, buildSigns } from './props';
-import { buildBanners, buildGuards, buildLamps, buildLandmarks, buildTown, type Lamp } from './town';
+import { buildCity } from './city';
+import { buildLandmarks } from './landmarks';
+import { buildBanners, buildLamps, buildTown, type Lamp } from './town';
 import { makeWeather } from './weather';
 import { buildRoad } from './road';
 import { LOOKS, RiderModel, type RiderMotion } from './riderModel';
@@ -35,7 +40,7 @@ export class Stage {
   readonly smoke = new Smoke();
   world!: World;
   private post: Post; private sky: Sky | null = null; private noise = noiseTexture(); private sun = new THREE.DirectionalLight();
-  private weather: ReturnType<typeof makeWeather> | null = null; private bulbs: THREE.PointLight[] = []; private cars: Cars | null = null; private riders = new Map<string, RiderModel>();
+  private weather: ReturnType<typeof makeWeather> | null = null; private bulbs: THREE.PointLight[] = []; private cars: Cars | null = null; birds: Birds | null = null; private was = 0; /** A flock leaves the barrier beside you. */ onFlutter: Birds['onFlutter'] = () => {}; private riders = new Map<string, RiderModel>();
   private ocean: THREE.Mesh | null = null; private fog = new THREE.FogExp2('#8ea3b5', 0.00016);
   private scale = 1; private slow = 0; private fast = 0; private f: Frame = { x: 0, y: 0, z: 0, heading: 0, curve: 0, grade: 0 };
   private cam = { aside: 0, d: 0, h: 0, roll: 0, fov: 62, back: 3.6, ready: false }; private shake = 0;
@@ -91,6 +96,7 @@ export class Stage {
     if (this.world) { scene.remove(this.world.group); discard(this.world.group); }
     if (this.cars) { scene.remove(this.cars.group); this.cars.dispose(); this.cars = null; }
     for (const o of [this.sky?.mesh, this.ocean, this.weather?.mesh, ...this.bulbs]) if (o) scene.remove(o);
+    if (this.birds) { scene.remove(this.birds.group); this.birds.dispose(); this.birds = null; }
     this.sky?.dispose(); this.weather?.dispose(); if (this.ocean) discard(this.ocean); this.ocean = this.weather = null; this.bulbs = [];
 
     setLight(track.course); this.fog.color.setRGB(...T.haze.color); this.fog.density = T.haze.density;
@@ -101,11 +107,12 @@ export class Stage {
     this.post.setLook(T.exposure, T.sky.glow, T.sky.night ? 0 : Math.min(1, T.haze.glow * 1.35));
 
     const land = new Land(track), group = new THREE.Group(), lit = buildLamps(land);
-    group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildScrub(land, q.scrub), buildForest(land, q.forest), buildRocks(land, q.plants), buildFlags(land), buildSigns(land), buildTown(land, q.town), buildGuards(land), buildBanners(land), buildLandmarks(land), lit.group);
+    group.add(buildLand(land, this.noise), buildRoad(track, this.noise), buildGrass(land, q.grass), buildTrees(land, q.plants), buildScrub(land, q.scrub), buildForest(land, q.forest), buildRocks(land, q.plants), buildCrags(land), buildFlags(land), buildSigns(land), buildTown(land, q.town), buildGuards(land), buildBanners(land), buildLandmarks(land, this.noise), buildCity(land, q.town), lit.group);
     if (T.poles) group.add(buildPoles(land));
     if (lit.lamps.length) for (let i = 0; i < 3; i++) { const b = new THREE.PointLight(T.lampColor ?? '#ffd9a0', 0, 26, 1.7); this.bulbs.push(b); scene.add(b); }
     group.traverse((o) => { if (!(o as THREE.InstancedMesh).isInstancedMesh) o.updateMatrix(); });
     const far: THREE.InstancedMesh[] = []; group.traverse((o) => { if (o.userData.reach) far.push(o as THREE.InstancedMesh); });
+    this.birds = new Birds(land, this.quality === 'low' ? 0.5 : 1); this.birds.onFlutter = (k, side) => this.onFlutter(k, side); scene.add(this.birds.group);
     this.world = { track, land, group, lamps: lit.lamps, far }; scene.add(group); this.cam.ready = false; return this.world;
   }
 
@@ -126,7 +133,7 @@ export class Stage {
     const model = this.rider(id, look), f = this.world.track.frame(r.s, this.f), root = model.root;
     this.world.track.point(r.s, r.d, root.position);
     if (Math.abs(r.d) > 5) root.position.y = Math.max(root.position.y - 0.05, this.world.land.heightAt(r.s, r.d) + 0.05);
-    root.rotation.set(-Math.atan(f.grade), -(f.heading + r.psi), 0, 'YXZ');
+    root.quaternion.setFromEuler(slope.set(-Math.atan(f.grade), -f.heading, 0, 'YXZ')).multiply(spin.setFromAxisAngle(UP, -r.psi)); // turned within the slope, so that the board lies flat on it
     model.update(m, dt);
     if ((m.slide > 0.35 || m.crash > 1) && m.v > 5) {
       const h = f.heading + r.psi, n = m.v > 14 ? 2 : 1;
@@ -173,11 +180,12 @@ export class Stage {
   render(dt: number, raceTime: number, focusS: number, adapt = true) {
     time.value += dt; if (adapt) this.adapt(dt);
     this.cars?.update(raceTime, focusS); this.smoke.update(dt);
+    if (dt > 0) { const v = Math.max(0, Math.min(45, (focusS - this.was) / dt)); this.was = focusS; this.birds?.update(dt, time.value, focusS, v); }
     const cam = this.camera; cam.updateMatrixWorld();
     this.sky?.mesh.position.copy(cam.position); this.ocean?.position.set(cam.position.x, 0, cam.position.z); this.weather?.follow(cam.position);
     // The three street lamps nearest to the rider really light things up.
     if (this.bulbs.length) { const l = this.world.lamps, gap = l[1].s - l[0].s, first = Math.floor((focusS - l[0].s) / gap); this.bulbs.forEach((b, i) => { const q = l[Math.max(0, Math.min(l.length - 1, first + i))]; b.position.copy(q.at); b.intensity = 150 * smoothstep(gap * 1.9, gap * 0.75, Math.abs(q.s - focusS - gap * 0.45)); }); }
-    for (const o of this.world.far) { const b = o.boundingSphere!; o.visible = b.center.distanceTo(cam.position) - b.radius < o.userData.reach * (this.quality === 'low' ? 0.65 : 1); }
+    for (const o of this.world.far) { const b = o.boundingSphere!, far = b.center.distanceTo(cam.position) - b.radius, g = o.userData.lod as THREE.BufferGeometry[] | undefined; o.visible = far < o.userData.reach * (this.quality === 'low' ? 0.65 : 1); if (g) o.geometry = far < 15 ? g[0] : g[1]; }
     const reach = Q[this.quality].reach, grass = this.world.group.getObjectByName('grass');
     if (grass) for (const o of grass.children) { const b = (o as THREE.InstancedMesh).boundingSphere!; const far = b.center.distanceTo(cam.position) - b.radius, m = o as THREE.InstancedMesh; o.visible = far < reach; const g = m.userData.lod as THREE.BufferGeometry[]; m.geometry = far < 22 ? g[0] : g[1]; }
     // Shadow window follows the view, snapped to whole texels so edges do not crawl.
@@ -189,10 +197,12 @@ export class Stage {
   }
 }
 
+const slope = new THREE.Euler(), spin = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+
 /** Frees everything a map put on the graphics card. */
 function discard(root: THREE.Object3D) {
   root.traverse((o) => {
-    const m = o as THREE.Mesh; if (!m.geometry) return; m.geometry.dispose(); (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
+    const m = o as THREE.Mesh; if (!m.geometry) return; m.geometry.dispose(); (m.userData.lod as THREE.BufferGeometry[] | undefined)?.forEach((g) => g.dispose()); (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
     for (const x of Array.isArray(m.material) ? m.material : [m.material]) { for (const t of (x.userData.own as THREE.Texture[] | undefined) ?? []) t.dispose(); x.dispose(); }
   });
 }

@@ -18,6 +18,7 @@ Reference: a browser downhill longboard game seen in a short screen recording. S
 13. Second graphics round: volumetric clouds, contact shading, sharper shadows, brush and denser grass, wooded hills, stronger sun on the asphalt; new phones start on the best setting; riders who lose no longer celebrate
 14. Races of three laps with traffic on every lap; one button that joins strangers, with computer riders in the empty places; rolling waves; bigger race music, and sound on iPhones in silent mode
 15. Eight recorded songs by real musicians, picked by ear: the big moment lands on "Go", faster on the last lap, credits in the menu
+16. All twelve maps rebuilt after reference pictures, with their landmarks; 14 detailed vehicles; the board rolls on the road; nine kinds of birds; recorded cars, horns, wheels and nitro
 
 ## Next, in suggested order
 1. Tune handling and graphics from play on real phones

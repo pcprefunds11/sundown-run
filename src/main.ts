@@ -53,6 +53,7 @@ class Game {
     // Automatic starts at the best and steps down only on devices that cannot keep up.
     const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4, q = save.quality !== 'auto' ? save.quality : save.level ?? (small ? 'medium' : 'high');
     this.stage = new Stage($<HTMLCanvasElement>('view'), (params.get('q') as Quality) || q);
+    this.stage.onFlutter = (kind, side) => { if (this.mode === 'race') this.sound.wings(kind, side); };
     this.stage.beat = beat;
     this.stage.onStruggle = () => { const now = this.stage.quality; if (save.quality !== 'auto' || now === 'low') return; const next = now === 'high' ? 'medium' : 'low'; store({ level: next }); this.stage.lighten(next); };
     // Out of graphics memory: come back with a lighter setting. Phones also do this to pages left in the background, which is no fault of the setting.
@@ -262,7 +263,7 @@ class Game {
 
   private nearestCar(): Passing | null {
     const t = Math.max(0, this.t), me = this.me; let best: Passing | null = null;
-    this.traffic.cars.forEach((c, id) => { const gap = this.traffic.at(c, t) - me.s; if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { id, gap, closing: me.v - c.speed, side: c.d - me.d, big: c.kind === 'bus' || c.kind === 'truck', inYourWay: Math.abs(c.d - me.d) < 1.7 }; });
+    this.traffic.cars.forEach((c, id) => { const gap = this.traffic.at(c, t) - me.s; if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { id, gap, closing: me.v - c.speed, side: c.d - me.d, kind: c.kind, inYourWay: Math.abs(c.d - me.d) < 1.7 }; });
     return best;
   }
 
@@ -317,7 +318,7 @@ class Game {
       h('div', { class: 'grow' }), this.keys(), this.settings(), this.credits());
   }
   private credits() {
-    return h('details', { class: 'credits' }, h('summary', {}, 'Music credits'), ...CREDITS.map((c) => h('p', {}, Object.values(SONGS).filter((t) => t.by === c.by).map((t) => t.title).join(', '), ' by ', out(c.by, c.link), ', ', out(c.licence, c.terms), ', edited')));
+    return h('details', { class: 'credits' }, h('summary', {}, 'Music and sound credits'), ...CREDITS.map((c) => h('p', {}, Object.values(SONGS).filter((t) => t.by === c.by).map((t) => t.title).join(', '), ' by ', out(c.by, c.link), ', ', out(c.licence, c.terms), ', edited')), h('p', {}, 'Eagle calls by ', out('pla1554alaska', 'http://www.youtube.com/user/pla1554alaska'), ', ', out('CC BY 3.0', 'https://creativecommons.org/licenses/by/3.0/'), ', edited'));
   }
   private keys() {
     return h('div', {}, h('div', { class: 'keys' }, ...([['A D', 'steer'], ['W', 'tuck'], ['S', 'slide'], ['Shift', 'nitro'], ['R', 'restart']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t))),

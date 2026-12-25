@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp01, damp, lerp } from '../core/math';
 import { bodies, image, texture, type BodyKind } from './assets';
-import { patch, sharp, time } from './shared';
+import { footprint, patch, sharp, time } from './shared';
 
 type V3 = [number, number, number];
 const enum B { hips, spine, chest, head, uarmL, farmL, handL, uarmR, farmR, handR, thighL, shinL, footL, thighR, shinR, footR, count }
@@ -40,13 +40,42 @@ function helmetTexture(stripe: string) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 
+/** Height of the axles, which is also the radius of the wheels: 74 mm longboard wheels. */
+const AXLE = 0.037;
+/** Nose and tail curl up a little. */
+const curl = (g: THREE.BufferGeometry) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = Math.max(0, Math.abs(p.getZ(i)) - 0.36) / 0.14; p.setY(i, p.getY(i) + 0.014 * k * k); } g.computeVertexNormals(); return g; };
 function deckGeometry() {
-  const s = new THREE.Shape(), L = 0.5, W = 0.118;
-  s.moveTo(-W * 0.75, -L * 0.72); s.bezierCurveTo(-W * 0.8, -L * 1.03, W * 0.8, -L * 1.03, W * 0.75, -L * 0.72);
-  s.bezierCurveTo(W * 1.12, -L * 0.4, W * 1.12, L * 0.4, W * 0.75, L * 0.72); s.bezierCurveTo(W * 0.7, L * 1.03, -W * 0.7, L * 1.03, -W * 0.75, L * 0.72);
-  s.bezierCurveTo(-W * 1.12, L * 0.4, -W * 1.12, -L * 0.4, -W * 0.75, -L * 0.72);
-  return new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 14 }).rotateX(Math.PI / 2);
+  const g = new THREE.ExtrudeGeometry(gripShape(), { depth: 0.012, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2, curveSegments: 20 }).rotateX(Math.PI / 2), p = g.attributes.position, uv = g.attributes.uv, n = g.attributes.normal;
+  // Lower half of the picture: the underside. Upper strip: the seven layers of maple seen on the edge.
+  for (let i = 0; i < p.count; i++) if (Math.abs(n.getY(i)) > 0.8) uv.setXY(i, p.getZ(i) + 0.5, 0.02 + (p.getX(i) / 0.25 + 0.5) * 0.7); else uv.setXY(i, p.getZ(i) * 2, 0.78 + ((p.getY(i) + 0.016) / 0.02) * 0.2);
+  return curl(g);
 }
+function gripGeometry() { const g = new THREE.ShapeGeometry(gripShape(), 20).rotateX(-Math.PI / 2), p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 0.26 + 0.5, 0.5 - p.getZ(i) / 1.04); return curl(g); }
+const picture = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = THREE.RepeatWrapping; return t; };
+let ply: THREE.Texture | null = null;
+const plyTexture = () => (ply ??= picture(512, 256, (g) => {
+  g.fillStyle = '#a8713f'; g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${i % 3 ? '70,38,16' : '214,164,104'},${0.05 + (i % 7) * 0.018})`; g.fillRect((i * 97) % 512, 56 + ((i * 53) % 200), 60 + ((i * 31) % 190), 1 + (i % 2)); }
+  for (let i = 0; i < 7; i++) { g.fillStyle = ['#c9975f', '#8c3a22', '#d6ab74', '#6b4524', '#d0a068', '#8c3a22', '#c2905a'][i]; g.fillRect(0, i * 8, 512, 8); }
+}));
+const gripTexture = (accent: string) => picture(256, 1024, (g) => {
+  g.fillStyle = '#17171a'; g.fillRect(0, 0, 256, 1024); const d = g.getImageData(0, 0, 256, 1024); let h = 7;
+  for (let i = 0; i < d.data.length; i += 4) { h = (Math.imul(h, 1103515245) + 12345) >>> 0; const k = (h >>> 16) % 26; d.data[i] += k; d.data[i + 1] += k; d.data[i + 2] += k; } g.putImageData(d, 0, 0);
+  // Worn grey where the shoes stand, and our mark near the nose.
+  for (const y of [320, 720]) { const r = g.createRadialGradient(128, y, 8, 128, y, 105); r.addColorStop(0, 'rgba(120,112,102,.32)'); r.addColorStop(1, 'rgba(120,112,102,0)'); g.fillStyle = r; g.fillRect(0, y - 110, 256, 220); }
+  g.fillStyle = accent; g.fillRect(20, 506, 216, 7); g.fillRect(20, 520, 216, 3); g.beginPath(); g.arc(128, 170, 30, 0, 6.283); g.fill(); g.fillStyle = '#17171a'; g.fillRect(90, 176, 76, 5); g.fillRect(90, 187, 76, 5);
+});
+const flat = (l: THREE.BufferGeometry[]) => mergeGeometries(l.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+/** Urethane wheel with rounded lips and a dished face. */
+const WHEEL = new THREE.LatheGeometry([[0.014, -0.02], [0.02, -0.021], [0.026, -0.0235], [0.031, -0.0245], [0.0352, -0.0215], [AXLE, -0.016], [AXLE, 0.016], [0.0352, 0.0215], [0.031, 0.0245], [0.026, 0.0215], [0.022, 0.014], [0.014, 0.012]].map(([x, y]) => new THREE.Vector2(x, y)), 26).rotateZ(-Math.PI / 2);
+const HUB = flat([new THREE.CylinderGeometry(0.0145, 0.0145, 0.03, 14).rotateZ(Math.PI / 2), new THREE.CylinderGeometry(0.0065, 0.0065, 0.044, 6).rotateZ(Math.PI / 2)]);
+/** Small moulded marks on the face, so you can see the wheel turn. */
+const TREAD = flat([0, 1, 2, 3, 4].map((i) => new THREE.BoxGeometry(0.004, 0.006, 0.0035).translate(0.0222, 0.0275, 0).rotateX((i / 5) * Math.PI * 2)));
+const AXIS_ROD = new THREE.CylinderGeometry(0.0048, 0.0048, 0.262, 8).rotateZ(Math.PI / 2);
+const HANGER = flat([new THREE.CylinderGeometry(0.0125, 0.0125, 0.15, 12).rotateZ(Math.PI / 2), new THREE.ConeGeometry(0.036, 0.05, 4).scale(1.35, 0.6, 0.55).translate(0, 0.013, 0), new THREE.CylinderGeometry(0.007, 0.007, 0.05, 8).rotateX(-0.75).translate(0, 0.036, 0.014), new THREE.BoxGeometry(0.02, 0.012, 0.045).translate(0, 0.012, -0.022)]);
+const BUSHING = flat([new THREE.CylinderGeometry(0.0145, 0.0165, 0.013, 14), new THREE.CylinderGeometry(0.0165, 0.0145, 0.013, 14).translate(0, 0.016, 0)]);
+const BASEPLATE = flat([new THREE.BoxGeometry(0.056, 0.007, 0.092), new THREE.BoxGeometry(0.034, 0.02, 0.04).translate(0, -0.011, 0.012), new THREE.BoxGeometry(0.02, 0.026, 0.018).translate(0, -0.014, -0.034)]);
+const BOLT = new THREE.CylinderGeometry(0.0032, 0.0032, 0.002, 6);
 
 // ---- Poses: where the pelvis, chest, head and hands want to be. ----
 interface Pose { p: V3; pe: V3; ce: V3; he: V3; hl: V3; hr: V3; el: V3; er: V3 }
@@ -90,7 +119,8 @@ export class RiderModel {
   readonly root = new THREE.Group();
   readonly headAnchor = new THREE.Object3D();
   private lean = new THREE.Group();
-  private board = new THREE.Group();
+  /** Rolls flat along the road: only turns. The deck on top of it tilts on its trucks. */
+  private board = new THREE.Group(); private deck = new THREE.Group();
   private trucks: THREE.Group[] = [];
   private wheels: THREE.Mesh[] = [];
   private bones: THREE.Bone[] = [];
@@ -103,7 +133,7 @@ export class RiderModel {
 
   constructor(look: RiderLook, fine = true) {
     const { parts, joints } = bodies[look.body], lod = fine ? 0 : 1;
-    this.root.add(this.lean); this.lean.add(this.board);
+    this.root.add(this.lean, this.board); this.board.add(this.deck); this.deck.position.y = AXLE + 0.035;
     JOINTS.forEach((n, i) => { const b = new THREE.Bone(), at = joints[n]; b.position.fromArray(at); this.bones.push(b); this.bind[i] = new THREE.Vector3().fromArray(at); this.lean.add(b); });
     const D = (a: B, b: B) => this.bind[a].distanceTo(this.bind[b]);
     this.len = { uarm: D(B.uarmL, B.farmL), farm: D(B.farmL, B.handL), thigh: D(B.thighL, B.shinL), shin: D(B.shinL, B.footL) };
@@ -155,16 +185,18 @@ export class RiderModel {
     this.glow = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 4.2).rotateX(-Math.PI / 2).translate(0, 0.03, 1.7), glowMaterial()); this.glow.visible = false; this.root.add(this.glow);
 
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, to: THREE.Object3D) => { const o = new THREE.Mesh(g, sharp(m)); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
-    const deck = mesh(deckGeometry(), new THREE.MeshStandardMaterial({ color: '#8a5a33', roughness: 0.6 }), this.board); deck.position.y = 0.125;
-    const grip = mesh(new THREE.ShapeGeometry(gripShape(), 14).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#141315', roughness: 0.96 }), this.board); grip.position.y = 0.1295;
-    const metal = new THREE.MeshStandardMaterial({ color: '#8d8a86', roughness: 0.35, metalness: 0.9 }), rubber = new THREE.MeshPhysicalMaterial({ color: look.wheels, roughness: 0.38, clearcoat: 0.4, emissive: look.wheels, emissiveIntensity: 0.12 });
-    const wheel = new THREE.CylinderGeometry(0.037, 0.037, 0.05, 22).rotateZ(Math.PI / 2), core = new THREE.CylinderGeometry(0.016, 0.016, 0.054, 10).rotateZ(Math.PI / 2);
-    const hanger = mergeGeometries([new THREE.CylinderGeometry(0.011, 0.011, 0.2, 8).rotateZ(Math.PI / 2), new THREE.BoxGeometry(0.1, 0.022, 0.028).translate(0, 0.012, 0), new THREE.CylinderGeometry(0.019, 0.026, 0.05, 10).translate(0, 0.036, 0)].map((g) => g.toNonIndexed()))!;
+    // Everything on the deck is measured from the pivot of the trucks, a little above the axles.
+    const wood = mesh(deckGeometry(), new THREE.MeshStandardMaterial({ map: plyTexture(), roughness: 0.5 }), this.deck), up = this.deck.position.y; wood.position.y = 0.125 - up;
+    const grip = mesh(gripGeometry(), new THREE.MeshStandardMaterial({ map: gripTexture(look.accent), roughness: 0.97 }), this.deck); grip.position.y = 0.1292 - up;
+    const metal = new THREE.MeshStandardMaterial({ color: '#9a978f', roughness: 0.32, metalness: 0.95 }), dark = new THREE.MeshStandardMaterial({ color: '#26272a', roughness: 0.42, metalness: 0.7 }), rubber = new THREE.MeshPhysicalMaterial({ color: look.wheels, roughness: 0.36, clearcoat: 0.35, clearcoatRoughness: 0.3, emissive: look.wheels, emissiveIntensity: 0.07 }), bush = new THREE.MeshStandardMaterial({ color: look.wheels, roughness: 0.6 });
     for (const z of [-0.36, 0.36]) {
-      const t = new THREE.Group(); t.position.set(0, 0.04, z); this.board.add(t); this.trucks.push(t);
-      mesh(hanger, metal, t); const plate = mesh(new THREE.BoxGeometry(0.055, 0.008, 0.09), metal, this.board); plate.position.set(0, 0.108, z);
-      for (const x of [-0.112, 0.112]) { const w = mesh(wheel, rubber, t); w.position.x = x; this.wheels.push(w); mesh(core, metal, w); }
+      const t = new THREE.Group(), out = Math.sign(z); t.position.set(0, AXLE, z); this.board.add(t); this.trucks.push(t);
+      const h = mesh(HANGER, dark, t); h.rotation.y = out > 0 ? 0 : Math.PI; mesh(AXIS_ROD, metal, t); mesh(BUSHING, bush, t).position.y = 0.03;
+      const base = mesh(BASEPLATE, dark, this.deck); base.position.set(0, 0.1085 - up, z); base.rotation.y = h.rotation.y;
+      for (const x of [-1, 1]) { const w = mesh(WHEEL, rubber, t); w.position.x = x * 0.114; w.scale.x = x; this.wheels.push(w); mesh(HUB, metal, w); mesh(TREAD, bush, w); }
+      for (const x of [-0.02, 0.02]) for (const q of [-0.027, 0.027]) mesh(BOLT, metal, this.deck).position.set(x, 0.1305 - up, z + q);
     }
+    this.board.add(footprint(0.7, 1.45, [0.05, 0.4], [[-0.114, -0.36], [0.114, -0.36], [-0.114, 0.36], [0.114, 0.36]], 0.115, 0.6));
   }
 
   /** Board angle against the direction of travel, for smoke and marks. */
@@ -189,10 +221,12 @@ export class RiderModel {
     this.roll = damp(this.roll, lean, 8, dt);
     this.yaw = damp(this.yaw, m.crash > 0 ? 1.9 : slide * m.slideDir * 1.22, 11, dt);
     this.lean.rotation.z = -this.roll;
-    this.board.rotation.set(0, -this.yaw, this.roll * 0.45);
-    const steer = this.roll * 0.35; this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
-    this.spin += (m.v * dt) / 0.037; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
-    if (m.crash > 0) { this.board.position.set(0.7, 0.02, -0.5); this.board.rotation.z = 2.6; } else this.board.position.set(0, 0, 0);
+    // All four wheels stay on the road. Only the deck leans, about its own long axis, and that turns the trucks.
+    this.board.rotation.set(0, -this.yaw, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
+    const steer = this.roll * 0.35 * Math.cos(this.yaw); this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
+    this.spin += (m.v * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
+    if (m.crash > 0) { this.board.position.set(0.7, 0.137, -0.5); this.board.rotation.z = Math.PI - 0.06; this.deck.rotation.z = 0; } else this.board.position.set(0, 0, 0);
+    this.board.children[this.board.children.length - 1].visible = m.crash <= 0;
     this.stride += dt * 6.2; this.fire = damp(this.fire, m.crash > 0 ? 0 : m.boost ?? 0, 12, dt);
     this.solve(m, slide); this.blow(m, dt);
   }
@@ -222,8 +256,8 @@ export class RiderModel {
     const neck = tmp.a.copy(bv(B.head)).sub(bv(B.chest)).applyQuaternion(qc).add(chest).clone(); put(B.head, neck, qd);
 
     // Feet stay glued to the deck, whatever the board is doing.
-    const by = this.board.rotation.y, tilt = this.board.rotation.z, foot = (z: number, toe: number) => ({
-      pos: new THREE.Vector3(0.012, 0.13, z).applyEuler(eul.set(0, by, tilt, 'YXZ')), yaw: toe - by * 0.96,
+    const by = this.board.rotation.y, tilt = this.deck.rotation.z, up = this.deck.position.y, foot = (z: number, toe: number) => ({
+      pos: new THREE.Vector3(0.012, 0.13 - up, z).applyAxisAngle(AXIS, tilt).add(tmp.b.set(0, up, 0)).applyAxisAngle(UP, by).applyAxisAngle(AXIS, this.roll), yaw: toe - by * 0.96,
     });
     const L = foot(-0.2, 0.75), Rf = foot(0.22, 1.2);
     if (m.crash > 0) { L.pos.set(-0.2, 0.16, 1.02); Rf.pos.set(0.25, 0.12, 0.96); L.yaw = Rf.yaw = 0.3; }
@@ -234,7 +268,7 @@ export class RiderModel {
     }
     const leg = (o3: number, f: { pos: THREE.Vector3; yaw: number }) => {
       const hip = tmp.a.copy(bv(B.thighL + o3)).sub(bv(B.hips)).applyQuaternion(qh).add(pelvis).clone();
-      const fq = new THREE.Quaternion().setFromEuler(eul.set(0, -f.yaw, m.crash > 0 ? 0 : tilt, 'YXZ'));
+      const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, m.crash > 0 ? 0 : this.roll + tilt * (1 - this.kick * (o3 ? 1 : 0))).multiply(turn.setFromAxisAngle(UP, -f.yaw)); // the body leans, the deck leans less: soles follow the deck
       const ankle = new THREE.Vector3(0, this.sole, 0.035).applyQuaternion(fq).add(f.pos);
       const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw));
       this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, this.len.thigh, this.len.shin, 1); put(B.footL + o3, ankle, fq);
@@ -287,7 +321,7 @@ const flameMaterial = () => new THREE.ShaderMaterial({
 });
 const glowMaterial = () => new THREE.ShaderMaterial({ ...additive, uniforms: { k: { value: 0 } }, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'uniform float k; varying vec2 vU; void main(){ float a=max(0.,exp(-dot(vU,vU)*3.2)-.041); gl_FragColor=vec4(vec3(1.,.42,.14)*a*k*.26,1.); }' });
 
-const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1);
+const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0), turn = new THREE.Quaternion();
 
 /**
  * Loose cloth in the wind. `billow` is how far the cloth stands off the body, in metres:
@@ -321,7 +355,7 @@ const CLOTH = /* glsl */ `
     #ifdef SHIRT
       float arm=smoothstep(.195,.25,abs(p.x))*smoothstep(1.08,1.16,p.y), low=smoothstep(1.14,.90,p.y)*(1.-arm);
       vec3 o=outwards(p); p+=mix(normalize(mix(n,o,.6)),n,arm)*f; p.y-=low*(.045*smoothstep(-.07,.02,p.z)-.01); p+=o*low*.017+n*arm*.007*smoothstep(.2,.3,abs(p.x));
-      p+=sway*smoothstep(1.38,.92,p.y)*(1.-arm*.6);
+      vec3 swing=sway*smoothstep(1.38,.92,p.y)*(1.-arm*.6); p+=swing-o*min(dot(swing,o),0.); // cloth swings away from the body or along it, never into it
     #else
       p+=n*f;
     #endif

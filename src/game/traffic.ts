@@ -5,8 +5,8 @@ import type { Rider } from './physics';
 
 /** Half length and half width in metres. */
 export const SIZE: Record<VehicleKind, { s: number; d: number }> = {
-  estate: { s: 2.45, d: 0.95 }, pickup: { s: 2.45, d: 0.95 }, van: { s: 2.45, d: 0.95 }, taxi: { s: 2.45, d: 0.95 }, jeep: { s: 2.3, d: 0.95 },
-  kei: { s: 1.75, d: 0.8 }, cng: { s: 1.35, d: 0.72 }, bus: { s: 4.6, d: 1.15 }, truck: { s: 3.7, d: 1.12 },
+  estate: { s: 2.42, d: 0.93 }, sedan: { s: 2.38, d: 0.93 }, taxi: { s: 2.38, d: 0.93 }, coupe: { s: 2.42, d: 0.95 }, hatch: { s: 1.97, d: 0.89 }, suv: { s: 2.35, d: 0.97 }, jeep: { s: 2.36, d: 0.95 },
+  pickup: { s: 2.67, d: 1 }, van: { s: 2.3, d: 0.94 }, kei: { s: 1.78, d: 0.8 }, cng: { s: 1.3, d: 0.72 }, bus: { s: 4.72, d: 1.22 }, truck: { s: 3.82, d: 1.18 }, tram: { s: 3.77, d: 1.2 },
 };
 /** Where cars come in, out of sight behind the start. */
 const FROM = -130;

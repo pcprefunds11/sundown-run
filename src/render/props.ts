@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF } from '../core/track';
+import { GUARD_AT } from './barriers';
 import type { Land } from './land';
 import { patch, time } from './shared';
 
@@ -66,6 +67,13 @@ export function buildSigns(land: Land) {
   };
   const mats = [face(false), face(true)], back = new THREE.MeshStandardMaterial({ color: '#77736c', roughness: 0.6, metalness: 0.4 });
   const plate = new THREE.PlaneGeometry(0.8, 0.8).rotateZ(Math.PI / 4), post = new THREE.BoxGeometry(0.06, 2.6, 0.04);
+  if (land.theme.chevrons) { // rows of arrow boards on the outside of the bends
+    const arrow = (right: boolean) => { const c = document.createElement('canvas'); c.width = 96; c.height = 128; const g = c.getContext('2d')!; g.fillStyle = '#e8a712'; g.fillRect(0, 0, 96, 128); g.strokeStyle = '#15120d'; g.lineWidth = 3; g.strokeRect(4, 4, 88, 120); if (!right) { g.translate(96, 0); g.scale(-1, 1); } g.fillStyle = '#15120d'; g.beginPath(); for (const [x, y] of [[20, 14], [46, 14], [78, 64], [46, 114], [20, 114], [52, 64]]) g.lineTo(x, y); g.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 }); m.userData.own = [t]; return m; };
+    const spots: { m: THREE.Matrix4; right: boolean }[] = [], one = new THREE.Vector3(1, 1, 1), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    for (let s = 20; s < track.length; s += 13) { const f = track.frame(s + 6); if (Math.abs(f.curve) < 0.009) continue; const right = f.curve > 0, d = (right ? -1 : 1) * (GUARD_AT + 0.75); track.point(s, d, p); spots.push({ right, m: new THREE.Matrix4().compose(new THREE.Vector3(p.x, land.heightAt(s, d), p.z), q.setFromAxisAngle(up, -track.frame(s).heading + (right ? -0.12 : 0.12)), one) }); }
+    const put = (g: THREE.BufferGeometry, m: THREE.Material, l: typeof spots) => { if (!l.length) return; const o = new THREE.InstancedMesh(g, m, l.length); l.forEach((x, i) => o.setMatrixAt(i, x.m)); o.castShadow = true; o.computeBoundingSphere(); group.add(o); };
+    const board = new THREE.PlaneGeometry(0.72, 0.96).translate(0, 1.72, 0.04); put(board, arrow(true), spots.filter((x) => x.right)); put(board, arrow(false), spots.filter((x) => !x.right)); put(board.clone().rotateY(Math.PI), back, spots); put(new THREE.BoxGeometry(0.07, 2.6, 0.05).translate(0, 0.9, 0), back, spots);
+  }
   let quiet = 0;
   for (let s = 40; s < track.length; s += 4) {
     const k = track.frame(s + 55).curve; quiet -= 4;

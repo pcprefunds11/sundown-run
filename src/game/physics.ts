@@ -8,7 +8,7 @@ export const TUNE = {
   gripTuck: 7, gripCarve: 11.5, gripSlide: 16.5,
   slideBrake: 7.5, carveScrub: 0.045,
   roadAssist: 0.55, settle: 1.5,
-  offroadBrake: 7, offroadGrip: 0.6, edge: 2.4,
+  offroadBrake: 7, offroadGrip: 0.6, edge: 1.6,
   pushBelow: 9, pushPower: 4.5,
   crashTime: 1.7, respawnSpeed: 9,
   startSpeed: 6,

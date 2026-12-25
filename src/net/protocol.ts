@@ -1,7 +1,7 @@
 import { COURSE_LIST, isCourse, type CourseId } from '../core/courses';
 import type { Rider } from '../game/physics';
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 export const MAX_RIDERS = 4;
 /** Seconds others can join before a race starts. */
 export const JOIN_SECS = 10;

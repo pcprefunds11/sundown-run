@@ -69,6 +69,25 @@ export const sharp = <T extends THREE.Material>(m: T) => patch(m, 'sharp', (s) =
   s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor.a = 0.0;');
 });
 
+/**
+ * For the road: shadows start exactly where a wheel touches it. The usual safety margin, which moves a
+ * shadow away from its owner, is only needed by things that throw shadows on themselves. The road does not.
+ */
+export const touching = <T extends THREE.Material>(m: T) => patch(m, 'touch', (s) => {
+  s.vertexShader = s.vertexShader.replace('#include <shadowmap_vertex>', THREE.ShaderChunk.shadowmap_vertex.replace('directionalLightShadows[ i ].shadowNormalBias', '.002'));
+  s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('directionalLightShadow.shadowBias', '-.00003'));
+});
+
+/** The soft dark patch where something stands on the ground. `spots` are extra dark points, as in vec2(x,z). */
+export function footprint(width: number, length: number, core: [number, number], spots: [number, number][], reach: number, depth = 0.62) {
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    vertexShader: 'varying vec2 p; void main(){ p=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `varying vec2 p; void main(){ vec2 q=max(abs(p)-vec2(${core[0].toFixed(3)},${core[1].toFixed(3)}),0.); float d=exp(-dot(q,q)*${(2.2 / reach ** 2).toFixed(3)})*${depth.toFixed(2)}, k=0.;
+      ${spots.map(([x, z]) => `k=max(k,exp(-dot(p-vec2(${x.toFixed(3)},${z.toFixed(3)}),p-vec2(${x.toFixed(3)},${z.toFixed(3)}))*${(14 / reach ** 2).toFixed(2)}));`).join(' ')}
+      vec2 e=smoothstep(vec2(1.),vec2(.72),abs(p)/vec2(${(width / 2).toFixed(3)},${(length / 2).toFixed(3)})); d=max(d,k*.85)*e.x*e.y; gl_FragColor=vec4(vec3(1.-d),1.); }` });
+  const o = new THREE.Mesh(new THREE.PlaneGeometry(width, length).rotateX(-Math.PI / 2), m); o.position.y = 0.006; o.renderOrder = 1; return o;
+}
+
 export const time = { value: 0 };
 
 /** Tileable noise: r = fine, g = medium, b = coarse, a = blotches */

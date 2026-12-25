@@ -3,7 +3,7 @@ import { Q, Stage, type Quality } from './render/stage';
 import { Traffic } from './game/traffic';
 import { loadAssets } from './render/assets';
 import { time } from './render/shared';
-import type { CourseId } from './core/courses';
+import type { CourseId, VehicleKind } from './core/courses';
 import type { RiderMotion } from './render/riderModel';
 
 const first = new URLSearchParams(location.search);
@@ -13,14 +13,23 @@ let course = '';
 function look(query: string) {
   const q = new URLSearchParams(query), num = (k: string, d: number) => Number(q.get(k) ?? d), id = q.get('course') ?? 'coast';
   if (course !== id) stage.setCourse((course = id) as CourseId);
-  stage.setTraffic(new Traffic(stage.world.track, num('seed', 3)));
+  const traffic = new Traffic(stage.world.track, num('seed', 3)), park = q.get('park'); // park=estate,taxi puts those on the road just ahead
+  if (q.has('flock')) stage.birds?.flocks.forEach((f, i) => (stage.birds as unknown as { place(f: unknown, s: number): void }).place(f, num('s', 300) + Number(q.get('flock')!.split(',')[0]) + i * 25)); // flock=30 puts birds that far ahead, flock=30,5 has them join 5 seconds ago
+  if (park) { traffic.cars.length = 0; park.split(',').forEach((k, i) => traffic.cars.push({ s0: num('s', 300) + num('ahead', 7) + i * num('gap', 7), speed: q.has('back') ? -1e-6 : 1e-6, d: num('row', 1.8) * (q.has('zig') && i % 2 ? -1 : 1), kind: k as VehicleKind, color: i % stage.world.track.course.theme.paints.length })); }
+  stage.setTraffic(traffic);
   const pose = q.get('pose') ?? 'tuck', s0 = num('s', 300), d = num('d', -1.5), v = num('v', pose === 'stand' ? 0 : 27), lat = num('lat', 0), who = q.get('look') ?? '0';
   const m: RiderMotion = { v, lat, steer: 0, tuck: pose === 'tuck' ? 1 : 0, slide: pose.startsWith('slide') ? 1 : 0, slideDir: pose === 'slideR' ? 1 : -1, push: pose === 'push' ? 1 : 0, crash: pose === 'fall' ? 1 : 0, boost: pose === 'boost' ? 1 : 0, end: pose === 'cheer' ? 'won' : pose === 'lost' ? 'lost' : null, idle: pose === 'stand' };
   const dt = 1 / 60, n = 40;
   stage.clearRiders(new Set([who])); if (q.has('now')) time.value = num('now', 0);
   for (let i = n; i >= 0; i--) {
-    const s = s0 - i * v * dt; stage.placeRider(who, Number(who), { s, d, psi: 0 }, m, dt);
-    if (q.has('orbit')) stage.showcase(s, d, num('orbit', 0), num('dist', 2.4), num('h', 1.1), num('shift', 0)); else stage.chase({ s, d, v, psi: 0, lat, slide: m.slide, boost: m.boost }, dt);
+    const s = s0 - i * v * dt; stage.placeRider(who, Number(who), { s: q.has('gone') ? s - 40 : s, d, psi: 0 }, m, dt);
+    if (q.has('orbit')) { stage.showcase(s, d, num('orbit', 0), num('dist', 2.4), num('h', 1.1), num('shift', 0)); if (q.has('aim')) { const at = stage.world.track.point(s, d, stage.camera.position.clone()); at.y += num('aim', 0.1); stage.camera.lookAt(at); } } else stage.chase({ s, d, v, psi: 0, lat, slide: m.slide, boost: m.boost }, dt);
+    if (q.has('eye')) { const [a, b, c] = q.get('eye')!.split(',').map(Number), [e, f, g] = (q.get('to') ?? '0,0,0.7').split(',').map(Number), t = stage.world.track, to = t.point(s0 + e, f, stage.camera.position.clone()); t.point(s0 + a, b, stage.camera.position); stage.camera.position.y += c; to.y += g; stage.camera.up.set(0, 1, 0); stage.camera.lookAt(to); if (q.has('fov')) { stage.camera.fov = num('fov', 60); stage.camera.updateProjectionMatrix(); } }
+    if (q.has('flock')) { const F = stage.birds!.flocks[0]; if (i === n && F.look.form === 'loose') F.run = Number(q.get('flock')!.split(',')[1] ?? 0); stage.birds!.update(dt, num('now', 5) + (n - i) / 60, s, v); }
+    if (q.has('bird')) { // beside a flock: bird=index,metres away,seconds of flight
+      const [k, far, secs] = q.get('bird')!.split(',').map(Number), B = stage.birds!, F = B.flocks[k]; if (i === n) for (let j = 0; j < (secs || 0) * 60; j++) B.update(1 / 60, num('now', 5) + j / 60, F.s - (F.sits ? 12 : 60), 20); else B.update(1 / 60, num('now', 5) + (secs || 0) + (n - i) / 60, F.s - (F.sits && !secs ? 60 : 60), 0);
+      const M = stage.camera.matrix.clone(), at = stage.camera.position.clone().set(0, 0, 0), one = at.clone(); for (let j = 0; j < F.birds.length; j++) { F.mesh.getMatrixAt(j, M); at.add(one.setFromMatrixPosition(M)); } at.divideScalar(F.birds.length); F.mesh.getMatrixAt(0, M); if (q.has('one')) at.setFromMatrixPosition(M); stage.camera.position.set(at.x + far * 0.7, at.y + far * num('up', 0.25), at.z + far * 0.7); stage.camera.lookAt(at); stage.camera.updateMatrixWorld();
+    }
     if (i < 2) stage.render(q.has('orbit') ? 0 : dt, num('t', 8), s, false);
   }
 }
