@@ -21,9 +21,18 @@ describe('riders touching', () => {
     const a = rider(0, 0, 21.5), b = rider(3, 0.2, 20), { got, shake } = meet(a, b, 3);
     expect(got.map((m) => m.kind)).toEqual(['touch']); expect(shake).toBeGreaterThan(0.2); expect(a.crash + b.crash).toBe(0);
   });
-  it('a hard hit throws both off', () => {
-    const a = rider(0, 0, 20 + TUNE.bumpFall * 1.4), b = rider(3, 0, 20), { got } = meet(a, b);
-    expect(got[0].kind).toBe('fall'); expect(a.crash).toBeGreaterThan(0); expect(b.crash).toBeGreaterThan(0);
+  it('a hard hit throws off whoever caused it, and only shakes the other', () => {
+    const a = rider(0, 0, 20 + TUNE.bumpFall * 1.4), b = rider(3, 0, 20), { got } = meet(a, b, 0.6);
+    expect(got[0]).toMatchObject({ kind: 'fall', fell: { a: true, b: false } }); expect(a.crash).toBeGreaterThan(0); expect(b.crash).toBe(0); expect(b.wobble).toBeGreaterThan(0.4);
+    const c = rider(3, 0, 20), d = rider(0, 0, 20 + TUNE.bumpFall * 1.4); expect(meet(c, d, 0.6).got[0].fell).toEqual({ a: false, b: true }); expect(c.crash).toBe(0); expect(d.crash).toBeGreaterThan(0);
+  });
+  it('steering hard into somebody at the side is the fault of the one who steers, and of both when both do', () => {
+    const go = (pa: number, pb: number) => meet(rider(0, 0, 26, pa), rider(0, 1.6, 26, pb), 0.5).got[0];
+    expect(go(0.24, 0)).toMatchObject({ kind: 'fall', fell: { a: true, b: false } }); expect(go(0, -0.24)).toMatchObject({ kind: 'fall', fell: { a: false, b: true } }); expect(go(0.13, -0.13)).toMatchObject({ kind: 'fall', fell: { a: true, b: true } }); expect(go(0.08, 0).kind).toBe('touch');
+  });
+  it('nobody falls at low speed, or from many light touches, or from leaning on each other', () => {
+    expect(meet(rider(0, 0, 12), rider(3, 0, 2)).got[0].kind).toBe('touch');
+    const a = rider(0, 0, 25), b = rider(0, 1.1, 25), e = new Encounter(); for (let t = 0; t < 12; t += DT) { a.psi = 0.12 * (Math.sin(t * 4) > -0.3 ? 1 : -1); a.d += a.v * Math.sin(a.psi) * DT; b.d = Math.min(3, b.d + b.v * Math.sin(b.psi) * DT); steady(a, DT); steady(b, DT); e.step(a, b, 0.5, DT); expect(a.crash + b.crash).toBe(0); }
   });
   it('the harder the hit, the more it shakes, up to the fall', () => {
     const shakes = [1, 2, 3, 4].map((dv) => meet(rider(0, 0, 20 + dv), rider(3, 0, 20)).shake); for (let i = 1; i < shakes.length; i++) expect(shakes[i]).toBeGreaterThan(shakes[i - 1]);
@@ -62,13 +71,11 @@ describe('never through each other', () => {
     expect(a.crash + b.crash).toBe(0); expect(past).toBeGreaterThan(0.75);
   });
   it('two on the ground end up side by side', () => { const a = rider(0, 0, 20), b = rider(1, 0.2, 18); crashRider(a); crashRider(b); for (let t = 0; t < 1; t += DT) keepApart(a, b, 0.5, DT); expect(Math.abs(a.d - b.d)).toBeGreaterThan(1.5); });
-  it('online, both go down even if only one browser saw the hard hit', () => {
-    const a = rider(0, 0, 23), b = rider(2.2, 0, 20), e = new Encounter(), got: string[] = []; let t = 0;
-    for (; t < 1; t += DT) { a.s += a.v * DT; b.s += b.v * DT; if (t > 0.35 && !b.crashes) crashRider(b); const m = e.step(a, b, 1, DT, { a: true, b: false }); if (m) got.push(m.kind); }
-    expect(got).toEqual(['touch', 'fall']); expect(a.crash).toBeGreaterThan(0);
+  it('online, whoever was run into only shakes, also when the news of the fall comes first', () => {
+    for (const [gap, shaken] of [[-2.6, true], [-9, false], [9, false]] as const) { const a = rider(0, 0, 20), b = rider(gap, 0.2, 30), e = new Encounter(), got: Meeting[] = []; const step = () => { const m = e.step(a, b, 1, DT, { a: true, b: false }); if (m) got.push(m); }; step(); crashRider(b); for (let t = 0; t < 0.3; t += DT) step(); expect(a.crash, `${gap}`).toBe(0); expect(a.wobble > 0.5, `${gap}`).toBe(shaken); expect(got.map((m) => m.fell)).toEqual(shaken ? [{ a: false, b: true }] : []); }
   });
-  it('online, both go down even if the news comes before the touch, but not from a fall further away', () => {
-    for (const [gap, want] of [[-2.6, 1], [-9, 0], [9, 0]]) { const a = rider(0, 0, 20), b = rider(gap, 0.2, 26), e = new Encounter(); e.step(a, b, 1, DT, { a: true, b: false }); crashRider(b); for (let t = 0; t < 0.3; t += DT) e.step(a, b, 1, DT, { a: true, b: false }); expect(a.crashes, `${gap}`).toBe(want); }
+  it('online, each browser only throws off its own rider', () => {
+    const a = rider(0, 0, 20), b = rider(-3, 0, 34), e = new Encounter(); for (let t = 0; t < 0.5; t += DT) { a.s += a.v * DT; b.s += b.v * DT; e.step(a, b, 1, DT, { a: true, b: false }); } expect(a.crash + b.crash).toBe(0); expect(a.wobble).toBeGreaterThan(0.5);
   });
   it('only moves the rider it may move', () => {
     const a = rider(0, 0, 20), b = rider(1, 0.3, 20), at = { ...b }; keepApart(a, b, 1, DT); expect(b).toEqual(at); expect(a.d).toBeLessThan(0);

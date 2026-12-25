@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CourseId } from '../core/courses';
 import { damp, lerp, smoothstep } from '../core/math';
 import { Track, type Frame } from '../core/track';
+import { TUNE } from '../game/physics';
 import type { Traffic } from '../game/traffic';
 import { buildGuards } from './barriers';
 import { Birds } from './birds';
@@ -139,7 +140,7 @@ export class Stage {
     if (Math.abs(r.d) > 5) root.position.y = Math.max(root.position.y - 0.05, this.world.land.heightAt(r.s, r.d) + 0.05);
     root.quaternion.setFromEuler(slope.set(-Math.atan(f.grade), -f.heading, 0, 'YXZ')).multiply(spin.setFromAxisAngle(UP, -r.psi)); // turned within the slope, so that the board lies flat on it
     model.update(m, dt);
-    if ((m.slide > 0.35 || m.crash > 1) && m.v > 5) {
+    if ((m.slide > 0.35 || (m.crash > 0 && m.crash < TUNE.crashTime - 0.8)) && m.v > 5) {
       const h = f.heading + r.psi, n = m.v > 14 ? 2 : 1;
       for (let i = 0; i < n; i++) this.smoke.puff(root.position, Math.sin(h) * m.v * 0.55, -Math.cos(h) * m.v * 0.55, m.crash > 0 || Math.abs(r.d) > 4.7 ? 1 : 0, 0.75);
     } else if (Math.abs(r.d) > 4.7 && m.v > 4) this.smoke.puff(root.position, 0, 0, 1);

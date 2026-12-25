@@ -225,10 +225,10 @@ class Game {
   }
   private react(m: Meeting, a: string, b: string) {
     const mine = a === 'me', seen = (id: string) => { if (id === 'me') return true; const r = this.others.get(id)!.r, gap = r.s - this.me.s; return gap > -0.8 && gap < 45; };
-    if (mine && m.kind !== 'close') { if (m.kind === 'touch') { this.sound.touch(m.hard); this.stage.bump(0.3 + 0.5 * m.hard); } else { this.sound.touch(1); this.sound.crash(); this.stage.bump(1); } navigator.vibrate?.(m.kind === 'fall' ? 220 : 35 + 60 * m.hard); }
+    if (mine && m.kind !== 'close') { const down = !!m.fell?.a; this.sound.touch(m.hard); if (down) this.sound.crash(); this.stage.bump(down ? 1 : 0.3 + 0.5 * m.hard); navigator.vibrate?.(down ? 220 : 35 + 60 * m.hard); }
     if (m.kind !== 'fall' && this.quiet > 0) return; const [hit, came] = m.fromBehind ? [b, a] : [a, b], pick = (...ids: string[]) => ids.filter(seen)[Math.floor(Math.random() * ids.filter(seen).length)];
     const tell = (id: string | undefined, mood: Mood, wait = 0) => { if (id) { this.shouts.set(id, { text: this.chatter.say(mood), from: this.t + wait, until: this.t + wait + 1.9 }); this.quiet = 2.6 + wait; } };
-    if (m.kind === 'fall') tell(pick(a, b), 'down', 0.35); else if (m.kind === 'close') tell(pick(a, b), 'close');
+    if (m.fell) { const { fell } = m; if (fell.a !== fell.b) { const up = fell.a ? b : a; if (seen(up)) tell(up, 'spared', 0.35); } const low = fell.a && fell.b ? pick(a, b) : fell.a ? a : b; if (low && seen(low)) tell(low, 'down', 1.35); } else if (m.kind === 'close') tell(pick(a, b), 'close');
     else if (Math.abs(this.gap(a, b)) < 0.6) tell(pick(a, b), 'rub'); else if (seen(hit)) { tell(hit, 'bumped'); if (seen(came) && Math.random() < 0.5) tell(came, 'sorry', 1); } else tell(pick(came), 'sorry');
   }
   private gap(a: string, b: string) { const at = (id: string) => (id === 'me' ? this.me : this.others.get(id)!.r).s; return at(b) - at(a); }
@@ -273,7 +273,7 @@ class Game {
     if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me, ridden(this.me, this.track))); if (this.room.isHost) for (const q of this.cpus) this.room.sendCpu(q.id, packPose(this.t, q.r, ridden(q.r, this.track))); }
   }
 
-  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, boost: r.boost, wobble: r.wobble, sway: r.sway, end, idle: wait }; }
+  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, side: r.d > 0 ? -1 : 1, boost: r.boost, wobble: r.wobble, sway: r.sway, end, idle: wait }; }
   private spot = new THREE.Vector3();
 
   private draw(dt: number) {

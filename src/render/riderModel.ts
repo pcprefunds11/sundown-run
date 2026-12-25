@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { clamp01, damp, lerp } from '../core/math';
+import { clamp01, damp, lerp, smoothstep } from '../core/math';
+import { TUNE } from '../game/physics';
 import { bodies, image, texture, type BodyKind } from './assets';
 import { footprint, patch, sharp, time } from './shared';
+import { BODY, FEET, SIZE, grounded, loose, tumble } from './tumble';
 
 type V3 = [number, number, number];
 const enum B { hips, spine, chest, head, uarmL, farmL, handL, uarmR, farmR, handR, thighL, shinL, footL, thighR, shinR, footR, count }
@@ -89,7 +91,6 @@ const POSES = {
   cheer: { p: [0.0, 0.96, 0.04], pe: [0.75, 0.0, 0], ce: [0.45, -0.03, 0], he: [0.1, -0.05, 0], hl: [-0.72, 1.62, -0.1], hr: [0.72, 1.68, 0.08], el: [-0.2, -1, 0.3], er: [0.2, -1, 0.3] },
   lost: { p: [0.0, 0.88, 0.1], pe: [0.55, 0.46, 0], ce: [0.32, 0.9, 0], he: [0.05, 0.8, 0], hl: [-0.2, 0.58, -0.24], hr: [0.24, 0.58, -0.2], el: [-0.6, 0.1, 0.8], er: [0.6, 0.1, 0.8] },
   push: { p: [0.02, 0.86, 0.02], pe: [0.2, 0.42, 0], ce: [0.1, 0.6, 0], he: [0.0, 0.1, 0], hl: [-0.4, 0.85, -0.35], hr: [0.4, 0.9, 0.3], el: [-0.6, 0, 1], er: [0.6, 0, 1] },
-  fall: { p: [-0.1, 0.25, 0.25], pe: [0.4, 1.45, 0.2], ce: [0.2, 1.52, 0.15], he: [0.1, 0.9, 0], hl: [-0.55, 0.14, -0.75], hr: [0.5, 0.12, -0.7], el: [-1, 0.3, 0], er: [1, 0.3, 0] },
 } satisfies Record<string, Pose>;
 type PoseName = keyof typeof POSES;
 const NAMES = Object.keys(POSES) as PoseName[];
@@ -104,7 +105,7 @@ const SLIDE_R = flatPose(mirrorPose(POSES.slide));
 
 export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'african'; shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
 export type Ending = 'won' | 'lost' | null;
-export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; idle: boolean }
+export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; idle: boolean }
 
 const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
 const eul = new THREE.Euler();
@@ -125,6 +126,7 @@ export class RiderModel {
   private wheels: THREE.Mesh[] = [];
   private bones: THREE.Bone[] = [];
   private bind: THREE.Vector3[] = [];
+  private fall = -1; private side = 1; private from = new Float32Array(SIZE); private now = new Float32Array(SIZE); private feet = [new THREE.Vector3(), new THREE.Vector3()];
   private shaken = 0; private sways = 0; private tilt = 0; private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
@@ -203,33 +205,50 @@ export class RiderModel {
   get boardYaw() { return this.yaw; }
 
   update(m: RiderMotion, dt: number) {
+    if (m.crash > 0) { this.tumbles(m, dt); return; }
+    if (this.fall >= 0) { this.fall = -1; this.lean.position.set(0, 0, 0); this.lean.rotation.set(0, 0, 0); this.board.rotation.set(0, 0, 0); this.board.position.set(0, 0, 0); this.board.children[this.board.children.length - 1].visible = true; this.roll = this.tilt = this.yaw = this.kick = 0; this.seen = false; }
     const P = this.target, W: [Float32Array, number][] = [];
     const carve = clamp01(Math.abs(m.lat) / 7) * 0.85 + clamp01((m.v - 6) / 12) * 0.35;
     const slide = clamp01(m.slide);
-    if (m.crash > 0) W.push([FLAT.fall, 1]);
-    else if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
+    if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
     else {
       const rest = 1 - slide, push = m.push * rest, jet = (m.boost ?? 0) * rest, tuck = m.tuck * rest * (1 - push) * (1 - jet), left = Math.max(0, rest * (1 - jet) - push - tuck);
       W.push([FLAT.boost, jet]);
       W.push([m.slideDir < 0 ? FLAT.slide : SLIDE_R, slide], [FLAT.push, push], [FLAT.tuck, tuck], [FLAT.crouch, left * clamp01(carve)], [FLAT.stand, left * (1 - clamp01(carve))]);
     }
     P.fill(0); for (const [p, w] of W) for (let i = 0; i < P.length; i++) P[i] += p[i] * w;
-    const rate = m.crash > 0 ? 16 : 9; for (let i = 0; i < P.length; i++) this.pose[i] = damp(this.pose[i], P[i], rate, dt);
+    for (let i = 0; i < P.length; i++) this.pose[i] = damp(this.pose[i], P[i], 9, dt);
 
     // Whole-body lean into the turn, board turned sideways while sliding.
-    const lean = m.crash > 0 ? 0 : Math.atan(m.lat / 9.81) * lerp(0.62, 0.22, slide);
-    this.shaken = damp(this.shaken, m.crash > 0 ? 0 : m.wobble ?? 0, 16, dt); this.sways = m.sway ?? 0; const sw = Math.sin(this.sways) * this.shaken;
+    const lean = Math.atan(m.lat / 9.81) * lerp(0.62, 0.22, slide);
+    this.shaken = damp(this.shaken, m.wobble ?? 0, 16, dt); this.sways = m.sway ?? 0; const sw = Math.sin(this.sways) * this.shaken;
     this.tilt = damp(this.tilt, lean, 8, dt); this.roll = this.tilt + sw * 0.32;
-    this.yaw = damp(this.yaw, m.crash > 0 ? 1.9 : slide * m.slideDir * 1.22, 11, dt);
+    this.yaw = damp(this.yaw, slide * m.slideDir * 1.22, 11, dt);
     this.lean.rotation.z = -this.roll;
     // All four wheels stay on the road. Only the deck leans, about its own long axis, and that turns the trucks.
     this.board.rotation.set(0, -this.yaw - Math.cos(this.sways) * this.shaken * 0.17, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
     const steer = this.roll * 0.35 * Math.cos(this.yaw); this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
     this.spin += (m.v * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
-    if (m.crash > 0) { this.board.position.set(0.7, 0.137, -0.5); this.board.rotation.z = Math.PI - 0.06; this.deck.rotation.z = 0; } else this.board.position.set(0, 0, 0);
-    this.board.children[this.board.children.length - 1].visible = m.crash <= 0;
-    this.stride += dt * 6.2; this.fire = damp(this.fire, m.crash > 0 ? 0 : m.boost ?? 0, 12, dt);
+    this.stride += dt * 6.2; this.fire = damp(this.fire, m.boost ?? 0, 12, dt);
     this.solve(m, slide); this.blow(m, dt);
+  }
+
+  /** Off the board: thrown, over the shoulder, sliding, up again. */
+  private tumbles(m: RiderMotion, dt: number) {
+    const F = this.now, late = 1 - m.crash / TUNE.crashTime;
+    if (this.fall < 0) { // from whatever the body was doing
+      this.fall = clamp01(late); this.side = m.side ?? 1; F.fill(0); F.set(this.pose, BODY); this.feet.forEach((f, i) => { const o = FEET + i * 5; F[o] = f.x; F[o + 1] = f.y; F[o + 2] = f.z; F[o + 3] = 0.8 + i * 0.3; }); this.from.set(F); this.lean.rotation.z = 0;
+    } else { this.fall = Math.min(1, this.fall + dt / TUNE.crashTime); if (Math.abs(late - this.fall) > 0.12) this.fall = clamp01(late); }
+    const t = this.fall, k = smoothstep(0, 0.075, t); tumble(t, this.side, F); if (k < 1) for (let i = 0; i < SIZE; i++) F[i] = lerp(this.from[i], F[i], k);
+    this.pose.set(F.subarray(BODY, FEET)); this.shaken = this.kick = 0; this.fire = damp(this.fire, 0, 20, dt); this.roll *= Math.exp(-14 * dt); this.tilt = this.roll; this.yaw *= Math.exp(-10 * dt);
+    const b = loose(t, this.side), up = b.y > 0.01; this.board.position.set(b.x, b.y, b.z); this.board.rotation.set(0, -this.yaw - b.yaw, b.flip, 'YXZ'); this.deck.rotation.z = 0; for (const q of this.trucks) q.rotation.y = 0; this.board.children[this.board.children.length - 1].visible = !up;
+    this.spin += ((m.v + (up ? 8 : 0)) * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin;
+    this.solve(m, 0);
+    // The whole body turns about its own middle, and its lowest part rests on the road.
+    const Q = this.lean.quaternion.setFromEuler(eul.set(-F[2], -F[4], -F[3], 'YXZ')), c = tmp.a.set(F[5], F[6] - 0.02, F[7] - 0.12), at = tmp.b.copy(c).applyQuaternion(Q);
+    let low = 9; const touch = (p: THREE.Vector3, r: number) => { low = Math.min(low, tmp.d.copy(p).applyQuaternion(Q).y - r); }, B0 = this.bones, off = (i: B, x: number, y: number, z: number) => tmp.e.set(x, y, z).applyQuaternion(B0[i].quaternion).add(B0[i].position);
+    touch(off(B.head, 0, 0.13, 0.01), 0.16); touch(off(B.chest, 0, 0.06, 0.02), 0.13); touch(B0[B.hips].position, 0.13); for (const o of [0, 3]) { touch(B0[B.uarmL + o].position, 0.075); touch(B0[B.farmL + o].position, 0.05); touch(off(B.handL + o, 0, 0, 0), 0.05); touch(B0[B.thighL + o].position, 0.1); touch(B0[B.shinL + o].position, 0.07); touch(off(B.footL + o, 0, 0.02 - this.sole, 0.06), 0.02); touch(off(B.footL + o, 0, 0.02 - this.sole, -0.15), 0.02); }
+    this.lean.position.set(c.x - at.x + F[0], lerp((c.y - at.y) * k, -low, grounded(t)) + F[1], c.z - at.z); this.blow(m, dt);
   }
 
   /** Air rushing past, and cloth swinging late behind the body, both seen from the chest. */
@@ -261,7 +280,7 @@ export class RiderModel {
       pos: new THREE.Vector3(0.012, 0.13 - up, z).applyAxisAngle(AXIS, tilt).add(tmp.b.set(0, up, 0)).applyAxisAngle(UP, by).applyAxisAngle(AXIS, this.roll), yaw: toe - by * 0.96,
     });
     const L = foot(-0.2, 0.75), Rf = foot(0.22, 1.2);
-    if (m.crash > 0) { L.pos.set(-0.2, 0.16, 1.02); Rf.pos.set(0.25, 0.12, 0.96); L.yaw = Rf.yaw = 0.3; }
+    const down = m.crash > 0, F = this.now; if (down) [L, Rf].forEach((f, i) => { const n = FEET + i * 5; f.pos.set(F[n], F[n + 1], F[n + 2]); f.yaw = F[n + 3]; }); else { this.feet[0].copy(L.pos); this.feet[1].copy(Rf.pos); }
     this.kick = lerp(this.kick, m.push * (1 - slide), 0.2);
     if (this.kick > 0.02) {
       const c = this.stride % (Math.PI * 2), z = Math.cos(c) * 0.42 + 0.06, y = Math.max(0, -Math.sin(c)) * 0.16 + 0.01;
@@ -269,7 +288,7 @@ export class RiderModel {
     }
     const leg = (o3: number, f: { pos: THREE.Vector3; yaw: number }) => {
       const hip = tmp.a.copy(bv(B.thighL + o3)).sub(bv(B.hips)).applyQuaternion(qh).add(pelvis).clone();
-      const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, m.crash > 0 ? 0 : this.roll + tilt * (1 - this.kick * (o3 ? 1 : 0))).multiply(turn.setFromAxisAngle(UP, -f.yaw)); // the body leans, the deck leans less: soles follow the deck
+      const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, down ? 0 : this.roll + tilt * (1 - this.kick * (o3 ? 1 : 0))).multiply(turn.setFromAxisAngle(UP, -f.yaw)); if (down) fq.multiply(turn.setFromAxisAngle(SIDE, -F[FEET + (o3 ? 9 : 4)])); // the body leans, the deck leans less: soles follow the deck
       const ankle = new THREE.Vector3(0, this.sole, 0.035).applyQuaternion(fq).add(f.pos);
       const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw));
       this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, this.len.thigh, this.len.shin, 1); put(B.footL + o3, ankle, fq);
@@ -323,7 +342,7 @@ const flameMaterial = () => new THREE.ShaderMaterial({
 });
 const glowMaterial = () => new THREE.ShaderMaterial({ ...additive, uniforms: { k: { value: 0 } }, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'uniform float k; varying vec2 vU; void main(){ float a=max(0.,exp(-dot(vU,vU)*3.2)-.041); gl_FragColor=vec4(vec3(1.,.42,.14)*a*k*.26,1.); }' });
 
-const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0), turn = new THREE.Quaternion();
+const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), UP = new THREE.Vector3(0, 1, 0), turn = new THREE.Quaternion();
 
 /**
  * Loose cloth in the wind. `billow` is how far the cloth stands off the body, in metres:

@@ -6,8 +6,10 @@ const LINES = {
   sorry: ['Oops, my bad!', 'Sorry, coming through!', 'Didn’t see you!', 'Love tap!', 'Wobbly road, sorry!'],
   /** side by side */
   rub: ['Two’s a crowd!', 'Pick a side!', 'Room for one more?', 'Steady… steady…', 'Mind the elbows!'],
-  /** both on the ground */
-  down: ['Ouch! My pride!', 'Insurance, anyone?', 'Who parked you there?!', 'We need to talk…', 'Is my board okay?'],
+  /** somebody ran into them and fell, they did not */
+  spared: ['You okay back there?', 'Watch the road, friend!', 'That looked painful!', 'Brakes, next time!', 'Need a hand?'],
+  /** on the ground */
+  down: ['Ouch! My pride!', 'Insurance, anyone?', 'Who parked you there?!', 'My fault… all mine.', 'Is my board okay?'],
   /** no touch, but only just */
   close: ['Phew, that was tight!', 'I felt that breeze!', 'Too close for me!', 'Nice line!', 'My heart just stopped!'],
 };

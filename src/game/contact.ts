@@ -35,33 +35,36 @@ export function keepApart(a: Rider, b: Rider, share: number, dt: number) {
 }
 
 /**
- * How hard two riders meet, in m/s: running into a back counts in full, brushing along a side hardly, steering into each other more.
- * `TUNE.bumpFall` of it throws both off.
+ * How hard two riders meet, in m/s, split by who caused it: running into a back counts in full for the one behind,
+ * brushing along a side hardly, and steering into somebody more, for the one who steers.
  */
-export function impact(a: Rider, b: Rider) {
-  const inLine = 1 - 0.75 * clamp01(Math.abs(b.d - a.d) / width(a, b)), into = Math.max(0, (across(a) - across(b)) * Math.sign(b.d - a.d));
-  return Math.max(0, (a.v - b.v) * Math.sign(b.s - a.s)) * inLine + into * 1.4;
+export function blame(a: Rider, b: Rider) {
+  const side = Math.sign(b.d - a.d), inLine = 1 - 0.75 * clamp01(Math.abs(b.d - a.d) / width(a, b)), closing = Math.max(0, (a.v - b.v) * Math.sign(b.s - a.s)) * inLine, behind = b.s > a.s;
+  const drift = across(a) * side - across(b) * side; if (drift <= 0) return { a: behind ? closing : 0, b: behind ? 0 : closing };
+  const ia = Math.max(0, across(a) * side), ib = Math.max(0, -across(b) * side), k = (1.4 * drift) / (ia + ib);
+  return { a: (behind ? closing : 0) + ia * k, b: (behind ? 0 : closing) + ib * k };
 }
 
-export interface Meeting { kind: 'touch' | 'close' | 'fall'; /** 0 a light touch, 1 enough to fall */ hard: number; /** the first of the two came from behind */ fromBehind: boolean }
+export interface Meeting { kind: 'touch' | 'close' | 'fall'; /** 0 a light touch, 1 enough to fall */ hard: number; /** the first of the two came from behind */ fromBehind: boolean; /** who came off the board */ fell?: { a: boolean; b: boolean } }
 
 /** Seconds after the start in which the riders are still packed together: they only shake. */
 export const SCRAMBLE = 6;
-/** Seconds after getting up in which nobody can knock a rider down again. */
+/** Seconds after getting up in which nobody can fall over somebody again. */
 const UP_AGAIN = 2.5;
+/** Whoever caused at least this much of a hard hit comes off. Two who steer into each other both do. */
+const GUILTY = 0.4;
 
-/** Watches two riders: keeps them apart, shakes them, throws them off when it was too hard, and tells once what happened. */
+/** Watches two riders: keeps them apart, shakes them, throws off who hit too hard, and tells once what happened. */
 export class Encounter {
-  private apart = 9; private since = 9; private held = 0; private rest = 0; private was = NaN; private last = 0; private news = 9; private lay = false; private up = 9;
+  private apart = 9; private held = 0; private rest = 0; private was = NaN; private news = 9; private lay = false; private up = 9;
   /** `mine`: which of the two this browser moves. The other one's own browser decides about its falls. */
   step(a: Rider, b: Rider, share: number, dt: number, mine: { a: boolean; b: boolean } = { a: true, b: true }, scramble = false): Meeting | null {
-    const ds = b.s - a.s, before = Number.isNaN(this.was) ? ds : this.was, hit = impact(a, b) / TUNE.bumpFall, down = a.crash > 0 || b.crash > 0; this.up = down ? 0 : this.up + dt; const spared = this.up < UP_AGAIN || a.safe > 0 || b.safe > 0;
-    this.was = ds; this.rest -= dt; const { deep, press } = keepApart(a, b, share, dt), fall = (): Meeting => { if (mine.a) crashRider(a); if (mine.b) crashRider(b); this.rest = 3; this.last = 0; return { kind: 'fall', hard: 1, fromBehind: ds > 0.3 }; };
-    const one = a.crash > 0 !== b.crash > 0; this.since += dt;
-    // Online, the other rider's browser may see the hard hit a moment earlier than this one: go down together.
-    const far = mine.a === mine.b ? null : mine.a ? b : a, me = mine.a ? a : b; this.news += dt;
-    if (far) { if (far.crash > 0 && !this.lay) this.news = 0; this.lay = far.crash > 0; }
-    if (far && one && far.crash > 0 && me.safe <= 0 && ((this.last > 0.45 && this.since < 0.8 && this.news < 0.8) || (this.news < 0.25 && Math.abs(ds) < 3.2 && Math.abs(b.d - a.d) < 1.4))) return fall();
+    const ds = b.s - a.s, before = Number.isNaN(this.was) ? ds : this.was, by = blame(a, b), hit = (by.a + by.b) / TUNE.bumpFall, one = a.crash > 0 !== b.crash > 0, fast = Math.max(a.v, b.v) >= TUNE.bumpSpeed;
+    this.up = a.crash > 0 || b.crash > 0 ? 0 : this.up + dt; const spared = this.up < UP_AGAIN || a.safe > 0 || b.safe > 0;
+    this.was = ds; this.rest -= dt; const { deep, press } = keepApart(a, b, share, dt), fromBehind = ds > 0.3;
+    // Online, the other rider may have run into this one and fallen before the touch shows here: that still shakes.
+    const far = mine.a === mine.b ? null : mine.a ? b : a, me = mine.a ? a : b; this.news += dt; if (far) { if (far.crash > 0 && !this.lay) this.news = 0; this.lay = far.crash > 0; }
+    if (far && one && far.crash > 0 && this.news < 0.25 && this.rest <= 0 && me.safe <= 0 && Math.abs(ds) < 3.2 && Math.abs(b.d - a.d) < 1.4) { me.wobble = 1; this.rest = 3; return { kind: 'fall', hard: 1, fromBehind, fell: { a: a.crash > 0, b: b.crash > 0 } }; }
     if (deep <= 0) {
       this.apart += dt; this.held = 0;
       if (spared || this.rest > 0 || Math.abs(ds - before) > 6 || Math.sign(ds) === Math.sign(before) || Math.abs(a.v - b.v) < 1 || Math.abs(b.d - a.d) > width(a, b) + 0.45) return null;
@@ -69,12 +72,14 @@ export class Encounter {
     }
     const fresh = this.apart > 0.3; this.apart = 0; this.held += dt;
     if (one && fresh && this.rest <= 0 && a.safe <= 0 && b.safe <= 0) { const up = a.crash > 0 ? b : a; if (Math.abs(a.v - b.v) > 4) { up.wobble = Math.max(up.wobble, 0.5); this.rest = 3; return { kind: 'close', hard: 0.5, fromBehind: ds > 0 }; } }
-    if (spared) return null; this.since = 0;
-    if (fresh) { const right = b.d > a.d; if (!a.wobble) a.sway = right ? Math.PI : 0; if (!b.wobble) b.sway = right ? 0 : Math.PI; } // both tip away from each other first
-    const add = fresh ? 0.22 + hit : this.held > 0.25 ? (press * TUNE.bumpPress) / TUNE.bumpFall : 0; if (fresh) this.last = add;
-    a.wobble += add; b.wobble += add; if (!scramble && Math.max(a.wobble, b.wobble) >= 1.22) return fall();
-    a.wobble = Math.min(a.wobble, 1); b.wobble = Math.min(b.wobble, 1); if (!fresh || this.rest > 0) return null;
-    this.rest = 1.2; return { kind: 'touch', hard: clamp01(hit), fromBehind: ds > 0.3 };
+    if (spared) return null;
+    const add = fresh ? 0.22 + hit : this.held > 0.25 ? (press * TUNE.bumpPress) / TUNE.bumpFall : 0; if (fresh) { const right = b.d > a.d; if (!a.wobble) a.sway = right ? Math.PI : 0; if (!b.wobble) b.sway = right ? 0 : Math.PI; } // both tip away from each other first
+    a.wobble = Math.min(1, a.wobble + add); b.wobble = Math.min(1, b.wobble + add); if (!fresh) return null;
+    if (hit >= 1 && fast && !scramble) {
+      const fell = { a: by.a >= GUILTY * (by.a + by.b), b: by.b >= GUILTY * (by.a + by.b) }; if (mine.a && fell.a) crashRider(a); if (mine.b && fell.b) crashRider(b);
+      this.rest = 3; if ((mine.a && fell.a) || (mine.b && fell.b)) return { kind: 'fall', hard: 1, fromBehind, fell };
+    } else if (this.rest > 0) return null; else this.rest = 1.2;
+    return { kind: 'touch', hard: clamp01(hit), fromBehind };
   }
 }
 

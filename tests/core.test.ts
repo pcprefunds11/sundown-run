@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Track, ROAD_HALF } from '../src/core/track';
-import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input } from '../src/game/physics';
+import { TUNE, LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input } from '../src/game/physics';
 import { Traffic } from '../src/game/traffic';
 import { driveRival } from '../src/game/rivals';
 import { Scoring, ending } from '../src/game/scoring';
@@ -56,7 +56,7 @@ describe('riding', () => {
     const r = newRider(); r.v = 25;
     for (let t = 0; t < 6 && !r.crashes; t += DT) stepRider(r, { ...NO_INPUT, steer: 1 }, track, DT);
     expect(r.crashes).toBe(1);
-    for (let t = 0; t < 1.8; t += DT) stepRider(r, NO_INPUT, track, DT);
+    for (let t = 0; t < TUNE.crashTime + 0.1; t += DT) stepRider(r, NO_INPUT, track, DT);
     expect(r.crash).toBe(0);
     expect(Math.abs(r.d)).toBeLessThan(ROAD_HALF);
   });
@@ -85,7 +85,7 @@ describe('nitro', () => {
     go(2, a); expect(a.nitro).toBeLessThan(0.1);
   });
   it('fills up again by itself while riding', () => {
-    const r = newRider(); r.nitro = 0; r.v = 15; go(8, r, false); const part = r.nitro; go(14, r, false);
+    const r = newRider(); r.nitro = 0; r.v = 15; const on = (secs: number) => { for (let t = 0; t < secs; t += DT) { r.d = r.psi = 0; go(DT / 2, r, false); } }; on(8); const part = r.nitro; on(14); expect(r.crashes).toBe(0); // kept on the road
     expect(part).toBeGreaterThan(0.3); expect(part).toBeLessThan(0.6); expect(r.nitro).toBe(1);
   });
   it('needs a small reserve to light, and does not burn in a slide', () => {

@@ -24,12 +24,14 @@ export function driveRival(r: Rider, skill: number, track: Track, traffic: Traff
   want = giveRoom(r, want, near);
 
   // Stay out of the way of cars.
+  let dodging = false;
   for (const c of traffic.cars) {
     const gap = traffic.at(c, t) - r.s, closing = r.v - c.speed;
     if (gap < -4 || closing <= 0 || gap > Math.max(24, closing * 2.1)) continue;
     const side = c.d > 0 ? -1 : 1;
     const clear = c.d + side * 2.05;
     if (side < 0 ? want > clear : want < clear) want = clear;
+    if ((clear - r.d) * side > 0) dodging = true;
   }
   want = clamp(want, -ROAD_HALF + 0.8, ROAD_HALF - 0.8);
 
@@ -45,8 +47,10 @@ export function driveRival(r: Rider, skill: number, track: Track, traffic: Traff
   const err = want - r.d;
   const psiWant = clamp(err * 0.09, -0.2, 0.2);
   const feed = (curveHere * r.v * r.v * (1 - TUNE.roadAssist)) / TUNE.gripCarve;
-  out.steer = clamp(feed + (psiWant - r.psi) * 5.5, -1, 1);
-  out.slide = r.v > limit + 0.6;
+  const turn = feed + (psiWant - r.psi) * 5.5;
+  out.steer = clamp(turn, -1, 1);
+  // Too fast for the bend, or running wide towards a car with the board already turned as far as it goes.
+  out.slide = r.v > limit + 0.6 || (dodging && Math.abs(turn) > 1.25 && r.v > 18);
   const load = Math.abs(curveHere) * r.v * r.v;
   out.tuck = !out.slide && load < TUNE.gripTuck * (0.4 + 0.45 * skill) && r.v < 17 + 19 * skill;
   // Nitro goes on the straights, and better riders dare to use it more often.

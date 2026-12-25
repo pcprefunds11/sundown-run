@@ -10,13 +10,13 @@ export const TUNE = {
   roadAssist: 0.55, settle: 1.5,
   offroadBrake: 7, offroadGrip: 0.6, edge: 1.6,
   pushBelow: 9, pushPower: 4.5,
-  crashTime: 1.7, respawnSpeed: 9,
+  crashTime: 2.4, respawnSpeed: 9,
   // Help for people: steering always wins over the bend, and pays for it with speed.
   aidFrom: 0.62, aidPull: 5, aidBrake: 1.15,
   startSpeed: 6,
-  // Riders touching. `bumpFall` is how hard, in m/s of impact, throws both off their boards; less than that only shakes them.
-  // Shoving on and on adds up: `bumpPress` is how fast. The shaking is over after 1 / `bumpCalm` seconds.
-  bumpFall: 6, bumpPress: 0.4, bumpCalm: 0.75,
+  // Riders touching. Only a hit of at least `bumpFall` m/s, at a speed of at least `bumpSpeed` m/s, throws somebody off the board:
+  // whoever caused it. The other one, and everybody after a lighter touch, only shakes, for up to 1 / `bumpCalm` seconds.
+  bumpFall: 6, bumpSpeed: 14, bumpPress: 0.4, bumpCalm: 0.75,
   // Nitro: a full tank burns for 2.8 s and refills in about 20 s of riding, sooner with slides and close passes.
   boostPower: 5.6, boostBurn: 1 / 2.8, boostRefill: 1 / 20, boostSlideRefill: 1 / 10, boostMin: 0.2, boostAtStart: 0.5,
 };
@@ -77,7 +77,9 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
   r.safe = Math.max(0, r.safe - dt);
   if (r.crash > 0) {
     r.crash -= dt;
-    r.v = Math.max(0, r.v - 16 * dt);
+    // Rolls and slides to a stop, crawls to the board, and pushes off again at the very end.
+    const slide = r.crash - TUNE.crashTime * 0.42, off = 1 - r.crash / (TUNE.crashTime * 0.12);
+    r.v = slide > 0 ? r.v * Math.max(0, 1 - dt / (slide + dt)) : off > 0 ? Math.max(r.v, TUNE.respawnSpeed * Math.min(1, off * off * (3 - 2 * off))) : 0.4;
     r.s += r.v * dt; round(r, track);
     r.d = damp(r.d, clamp(r.d, -ROAD_HALF, ROAD_HALF), 2, dt);
     r.lat = 0;
