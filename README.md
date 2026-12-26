@@ -18,6 +18,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 - **Steering always wins:** come into a bend too fast and steer, and the rider stands up and brakes instead of sliding off. It costs speed, so letting go of Tuck or using Slide in time is still quicker.
 - **Riders are solid:** nobody rides through anybody. A touch makes both of you lean away for a moment, and somebody has something to say about it. Only a hard hit at high speed (`bumpFall` and `bumpSpeed` in `src/game/physics.ts`) throws a rider off, and only the one who caused it; the other just wobbles. Nobody falls this way in the first seconds, while everybody is still packed together. Computer riders try to keep their distance.
 - **Slides:** one hand goes down on its slide puck, palm flat, and the puck throws sparks. A hand near the road always turns flat and never goes through it (`src/render/hand.ts`, sparks in `src/render/sparks.ts`).
+- **Jumps:** pop off the ramp, one hand holds the edge of the board between the feet, once round, let go and land (`src/render/trick.ts`). Short hops go without. It is only for show: the physics know nothing of it, and other players see it from the height alone.
 - **Falls:** thrown forward, over the shoulder, a slide on the hip, up on hands and knees, and back on the board. The moments are in `src/render/tumble.ts`.
 - **Friends:** *Make a room* gives a code and link. The same 10 seconds begin when the host presses Start. No computer riders here.
 - **One against one:** four rivals. Beat one to unlock the next.

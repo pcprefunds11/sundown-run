@@ -92,3 +92,5 @@ export class Traffic {
 const CLEAR = 0.4;
 /** Pull towards the ground in the air. A little less than real, to enjoy the view. */
 const FALL = 8.6;
+/** Seconds until wheels at this height, rising this fast, are back on the road. */
+export const untilDown = (h: number, up: number) => (up + Math.sqrt(up * up + 2 * FALL * Math.max(0, h))) / FALL;

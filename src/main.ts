@@ -15,7 +15,7 @@ import { LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, steady
 import { RIVALS, computerRiders, cpuSkill, driveRival, laneFor } from './game/rivals';
 import { better, medalFor, medalTimes, type Medal } from './game/medals';
 import { Scoring, ending, parTime } from './game/scoring';
-import { Traffic } from './game/traffic';
+import { RAMP, Traffic, untilDown } from './game/traffic';
 import type { Room } from './net/room';
 import { JOIN_SECS, MAX_RIDERS, cleanCode, cleanName, packPose, type Finish, type Go, type PlayerInfo, type Pose, type RoomState } from './net/protocol';
 import { loadAssets } from './render/assets';
@@ -240,7 +240,7 @@ class Game {
     const s = p[1] + p[3] * Math.cos(p[4]) * age, d = p[2] + p[3] * Math.sin(p[4]) * age;
     const at = ridden(r, this.track) + p[3] * STEP; r.v = p[3]; placeAt(r, Math.abs(s - at) > 12 ? s : damp(at, s, 7, STEP), this.track); r.d = damp(r.d, d, 9, STEP);
     r.psi = damp(r.psi, p[4], 9, STEP); r.lat = damp(r.lat, p[5], 9, STEP); r.slide = Math.abs(p[6]); if (p[6]) r.slideDir = Math.sign(p[6]); r.tuck = p[7]; r.push = p[8]; r.crash = p[9]; r.boost = clamp01(p[10]);
-    r.air = p[11] > 0.02 ? r.air + STEP : 0; r.h = damp(r.h, p[11], 12, STEP);
+    const h = r.h; r.h = damp(h, p[11], 12, STEP); r.up = damp(r.up, (r.h - h) / STEP, 14, STEP); r.air = p[11] > RAMP.high * 0.95 || (r.air > 0 && p[11] > 0.02) ? r.air + STEP : 0; // before that they are still on the ramp
   }
 
   /** The finish time a computer rider is heading for. */
@@ -275,7 +275,7 @@ class Game {
     if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me, ridden(this.me, this.track))); if (this.room.isHost) for (const q of this.cpus) this.room.sendCpu(q.id, packPose(this.t, q.r, ridden(q.r, this.track))); }
   }
 
-  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, side: r.d > 0 ? -1 : 1, boost: r.boost, wobble: r.wobble, sway: r.sway, air: r.air > 0.12 ? 1 : 0, climb: r.h > 0 && r.air <= 0 ? r.up / Math.max(6, r.v) : 0, end, idle: wait }; }
+  private motion(r: Rider, end: Ending) { const wait = this.t < 0, aloft = r.air > 0 ? r.air : 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, side: r.d > 0 ? -1 : 1, boost: r.boost, wobble: r.wobble, sway: r.sway, air: r.air > 0.12 ? 1 : 0, climb: r.h > 0 && r.air <= 0 ? Math.max(0, r.up) / Math.max(6, r.v) : 0, aloft, airtime: aloft ? aloft + untilDown(r.h, r.up) : 0, end, idle: wait }; }
   private spot = new THREE.Vector3();
 
   private draw(dt: number) {

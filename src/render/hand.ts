@@ -28,6 +28,11 @@ export class Hand {
     Y.copy(up).multiplyScalar(-Math.cos(DIP)).addScaledVector(X, -Math.sin(DIP)); X.multiplyScalar(Math.cos(DIP)).addScaledVector(up, -Math.sin(DIP)); Z.crossVectors(X, Y);
     return out.setFromRotationMatrix(M.makeBasis(X, Y, Z).multiply(this.back));
   }
+  /** Fingers pointing along `f` and the palm facing `p`. */
+  aim(out: THREE.Quaternion, f: THREE.Vector3, p: THREE.Vector3) { return out.setFromRotationMatrix(M.makeBasis(f, p, Z.crossVectors(f, p)).multiply(this.back)); }
+  /** From the axes of the model to those of the hand, both seen from the wrist. */
+  into(p: THREE.Vector3) { return p.applyMatrix4(this.back); }
+  from(p: THREE.Vector3) { return p.applyMatrix4(this.bind); }
   /** How high the wrist is when the puck lies on the road. */
   get height() { return PUCK.face * Math.cos(DIP) + PUCK.along * Math.sin(DIP); }
   /**
@@ -42,3 +47,19 @@ export class Hand {
   }
 }
 const own = new THREE.Quaternion();
+
+/** Where the edge of the board lies in a hand that holds it: along the fingers and out of the palm, seen from the wrist. */
+export const GRIP = { along: 0.122, out: -0.004 };
+/** A second shape for the right glove, with the fingers bent round the edge of the board. */
+export function fist(g: THREE.BufferGeometry, hand: Hand, wrist: THREE.Vector3) {
+  if (g.morphAttributes.position) return; const p = g.attributes.position, n = g.attributes.normal, P = p.clone() as THREE.BufferAttribute, N = n.clone() as THREE.BufferAttribute, FROM = 0.095, TO = 0.15, BEND = 1.5, MID = -0.036;
+  // The middle line of the fingers bends evenly between FROM and TO; everything else keeps its distance to that line.
+  const steps = 60, line = [[0, 0, 0]]; for (let i = 1; i <= steps; i++) { const s = (i / steps) * 0.1, a = BEND * Math.min(1, s / (TO - FROM)), o = line[i - 1]; line.push([o[0] + Math.cos(a) * 0.1 / steps, o[1] + Math.sin(a) * 0.1 / steps, a]); }
+  for (let i = 0; i < p.count; i++) {
+    if (p.getX(i) <= 0) continue; hand.into(v.fromBufferAttribute(p, i).sub(wrist)); if (v.x <= FROM) continue;
+    const [x, y, a] = line[Math.min(steps, Math.round(((v.x - FROM) / 0.1) * steps))], off = v.y - MID, c = Math.cos(a), s = Math.sin(a);
+    v.set(FROM + x - off * s, MID + y + off * c, v.z); hand.from(v).add(wrist); P.setXYZ(i, v.x, v.y, v.z);
+    hand.into(v.fromBufferAttribute(n, i)); v.set(v.x * c - v.y * s, v.x * s + v.y * c, v.z); hand.from(v); N.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.morphAttributes.position = [P]; g.morphAttributes.normal = [N]; g.morphTargetsRelative = false;
+}

@@ -3,8 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp01, damp, lerp, smoothstep } from '../core/math';
 import { TUNE } from '../game/physics';
 import { bodies, image, texture, type BodyKind } from './assets';
-import { Hand, PUCK } from './hand';
+import { GRIP, Hand, PUCK, fist } from './hand';
 import { footprint, patch, sharp, time } from './shared';
+import { trick, type Trick } from './trick';
 import { BODY, FEET, SIZE, grounded, loose, tumble } from './tumble';
 
 type V3 = [number, number, number];
@@ -92,6 +93,8 @@ const POSES = {
   cheer: { p: [0.0, 0.96, 0.04], pe: [0.75, 0.0, 0], ce: [0.45, -0.03, 0], he: [0.1, -0.05, 0], hl: [-0.72, 1.62, -0.1], hr: [0.72, 1.68, 0.08], el: [-0.2, -1, 0.3], er: [0.2, -1, 0.3] },
   lost: { p: [0.0, 0.88, 0.1], pe: [0.55, 0.46, 0], ce: [0.32, 0.9, 0], he: [0.05, 0.8, 0], hl: [-0.2, 0.58, -0.24], hr: [0.24, 0.58, -0.2], el: [-0.6, 0.1, 0.8], er: [0.6, 0.1, 0.8] },
   push: { p: [0.02, 0.86, 0.02], pe: [0.2, 0.42, 0], ce: [0.1, 0.6, 0], he: [0.0, 0.1, 0], hl: [-0.4, 0.85, -0.35], hr: [0.4, 0.9, 0.3], el: [-0.6, 0, 1], er: [0.6, 0, 1] },
+  grab: { p: [-0.1, 0.48, 0.14], pe: [0.75, 0.9, 0.12], ce: [0.95, 1.2, 0.3], he: [0.1, 0.2, 0], hl: [-0.7, 0.98, 0.05], hr: [0.25, 0.2, -0.04], el: [-0.5, -0.3, 1], er: [0.9, 0.3, 0.3] },
+  reach: { p: [-0.02, 0.76, 0.12], pe: [0.42, 0.55, 0], ce: [0.2, 0.74, 0], he: [0.04, 0.16, 0], hl: [-0.66, 0.92, -0.2], hr: [0.68, 0.96, 0], el: [-0.5, -0.2, 1], er: [0.5, -0.2, 1] },
 } satisfies Record<string, Pose>;
 type PoseName = keyof typeof POSES;
 const NAMES = Object.keys(POSES) as PoseName[];
@@ -106,7 +109,7 @@ const SLIDE_R = flatPose(mirrorPose(POSES.slide));
 
 export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'african'; shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
 export type Ending = 'won' | 'lost' | null;
-export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; /** off the ground, 0 to 1, and how steep a ramp is on top of the road */ air?: number; climb?: number; idle: boolean }
+export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; /** off the ground, 0 to 1, and how steep a ramp is on top of the road */ air?: number; climb?: number; /** seconds since the ramp, and how long the whole jump takes */ aloft?: number; airtime?: number; idle: boolean }
 
 const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
 const eul = new THREE.Euler();
@@ -128,7 +131,8 @@ export class RiderModel {
   private bones: THREE.Bone[] = [];
   private bind: THREE.Vector3[] = [];
   private fall = -1; private side = 1; private from = new Float32Array(SIZE); private now = new Float32Array(SIZE); private feet = [new THREE.Vector3(), new THREE.Vector3()];
-  /** eased slope of the ramp under the board */ climb = 0; private flight = 0;
+  /** eased slope of the ramp under the board */ climb = 0; private flight = 0; /** arms spread in a small hop */ private loft = 0;
+  /** how far the rider has turned round in a jump, radians to the right */ whirl = 0; private act: Trick = REST; private lead = 0; private soak = 0; private dip = 0; private was0 = 0; private by = 0; private held = new THREE.Quaternion(); private glove!: THREE.SkinnedMesh;
   private shaken = 0; private tilt = 0; private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
@@ -161,7 +165,7 @@ export class RiderModel {
     add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.93, side: THREE.DoubleSide }), 'SHIRT'));
     add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 'JEANS'));
     add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
-    add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
+    fist(parts.gloves, HANDS[1], this.bind[B.handR]); this.glove = add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
     add(parts.shoes, new THREE.MeshStandardMaterial({ map: texture('shoes'), color: '#8f8a86', roughness: 0.8 }));
 
     // Helmet, fitted to this head.
@@ -218,14 +222,20 @@ export class RiderModel {
     const P = this.target, W: [Float32Array, number][] = [];
     const carve = clamp01(Math.abs(m.lat) / 7) * 0.85 + clamp01((m.v - 6) / 12) * 0.35;
     const slide = clamp01(m.slide), air = m.air ?? 0; this.flight = damp(this.flight, air, air ? 7 : 11, dt); this.board.children[this.board.children.length - 1].visible = !air;
-    if (air) W.push([FLAT.crouch, 1]); else if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
+    
+    // In the air: off the edge, hold the board, turn round, reach for the road. Then the knees take the landing.
+    const T = m.airtime ?? 0, act = this.act = T > 0 ? trick(m.aloft ?? 0, T) : REST, full = Math.PI * 2, was = this.whirl;
+    if (T > 0) this.whirl += Math.min(Math.max(0, act.spin - this.whirl), 13 * dt); else this.unwind(dt); this.lead = damp(this.lead, T > 0 && this.whirl - was > 1.2 * dt ? 0.5 : 0, 8, dt);
+    if (T > 0) this.was0 = T; else if (this.was0) { this.soak = clamp01(this.was0 / 1.3); this.was0 = 0; } this.soak = damp(this.soak, 0, 5, dt); this.dip = damp(this.dip, m.climb ? 0.6 : this.soak, 15, dt); if (this.whirl >= full) this.whirl = T > 0 ? full : 0;
+    const hop = (1 - act.grab) * (1 - act.pop) * (1 - act.land); this.loft = damp(this.loft, air * hop, air ? 9 : 11, dt);
+    if (air || T > 0) W.push([FLAT.grab, act.grab], [FLAT.stand, (1 - act.grab) * act.pop], [FLAT.reach, (1 - act.grab) * (1 - act.pop) * act.land], [FLAT.crouch, hop]); else if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
     else {
       const rest = 1 - slide, push = m.push * rest, jet = (m.boost ?? 0) * rest, tuck = m.tuck * rest * (1 - push) * (1 - jet), left = Math.max(0, rest * (1 - jet) - push - tuck);
       W.push([FLAT.boost, jet]);
       W.push([m.slideDir < 0 ? FLAT.slide : SLIDE_R, slide], [FLAT.push, push], [FLAT.tuck, tuck], [FLAT.crouch, left * clamp01(carve)], [FLAT.stand, left * (1 - clamp01(carve))]);
     }
     P.fill(0); for (const [p, w] of W) for (let i = 0; i < P.length; i++) P[i] += p[i] * w;
-    for (let i = 0; i < P.length; i++) this.pose[i] = damp(this.pose[i], P[i], 9, dt);
+    for (let i = 0; i < P.length; i++) this.pose[i] = damp(this.pose[i], P[i], T > 0 ? 13 : 9, dt);
 
     // Whole-body lean into the turn, board turned sideways while sliding.
     const lean = Math.atan(m.lat / 9.81) * lerp(0.62, 0.22, slide);
@@ -234,16 +244,19 @@ export class RiderModel {
     this.yaw = damp(this.yaw, slide * m.slideDir * 1.22, 11, dt);
     this.lean.rotation.z = -this.roll;
     // All four wheels stay on the road. Only the deck leans, about its own long axis, and that turns the trucks.
-    this.board.rotation.set(this.flight * 0.1, -this.yaw - sw * 0.05, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
+    this.by = -this.yaw - sw * 0.05; this.held.setFromEuler(eul.set(this.flight * 0.1 + act.grab * 0.1, 0, act.grab * 0.3, 'XYZ')); this.board.quaternion.copy(this.held).multiply(turn.setFromAxisAngle(UP, this.by)); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
     const steer = this.roll * 0.35 * Math.cos(this.yaw); this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
     this.spin += (m.v * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
     this.stride += dt * 6.2; this.fire = damp(this.fire, m.boost ?? 0, 12, dt);
     this.solve(m, slide); this.blow(m, dt);
   }
 
+  /** Down again, or thrown off, before the turn was finished: the short way back to straight. */
+  private unwind(dt: number) { if (this.whirl <= 0) return; const to = this.whirl > Math.PI ? Math.PI * 2 : 0; const d = damp(this.whirl, to, 13, dt) - this.whirl; this.whirl += Math.max(-10 * dt, Math.min(10 * dt, d)); if (Math.abs(this.whirl - to) < 0.01) this.whirl = 0; }
+
   /** Off the board: thrown, over the shoulder, sliding, up again. */
   private tumbles(m: RiderMotion, dt: number) {
-    const F = this.now, late = 1 - m.crash / TUNE.crashTime;
+    this.unwind(dt); this.act = REST; this.lead = this.soak = this.dip = this.was0 = 0; const F = this.now, late = 1 - m.crash / TUNE.crashTime;
     if (this.fall < 0) { // from whatever the body was doing
       this.fall = clamp01(late); this.side = m.side ?? 1; F.fill(0); F.set(this.pose, BODY); this.feet.forEach((f, i) => { const o = FEET + i * 5; F[o] = f.x; F[o + 1] = f.y; F[o + 2] = f.z; F[o + 3] = 0.8 + i * 0.3; }); this.from.set(F); this.lean.rotation.z = 0;
     } else { this.fall = Math.min(1, this.fall + dt / TUNE.crashTime); if (Math.abs(late - this.fall) > 0.12) this.fall = clamp01(late); }
@@ -262,7 +275,7 @@ export class RiderModel {
   /** Air rushing past, and cloth swinging late behind the body, both seen from the chest. */
   private blow(m: RiderMotion, dt: number) {
     const chest = this.bones[B.chest], back = chest.quaternion.clone().invert(), k = Math.min(1, 0.1 + m.v / 24);
-    const air = tmp.a.set(-Math.sin(this.roll) * 0.25, 0.12, 1).normalize().multiplyScalar(k).applyQuaternion(back);
+    const air = tmp.a.set(-Math.sin(this.roll) * 0.25, 0.12, 1).normalize().applyAxisAngle(UP, this.whirl); if (this.whirl) air.set(air.x * 0.6, air.y, Math.max(0.25, air.z)); /* never flat against the back */ air.multiplyScalar(k).applyQuaternion(back);
     this.wind.value.lerp(air, 1 - Math.exp(-9 * dt));
     const at = tmp.b.copy(chest.position).applyAxisAngle(AXIS, -this.roll); if (!this.seen) { this.was.copy(at); this.seen = true; }
     // A damped spring pulled along by the chest: the hem trails, overshoots and settles.
@@ -274,7 +287,7 @@ export class RiderModel {
   private solve(m: RiderMotion, slide: number) {
     const o = this.pose, q = this.bones, R = (i: number) => new THREE.Quaternion().setFromEuler(eul.set(-o[i + 1], -o[i], -o[i + 2], 'YXZ'));
     const buzz = clamp01(m.v / 28) * 0.004, t = time.value;
-    const fly = m.crash > 0 ? 0 : this.flight, pelvis = new THREE.Vector3(o[0] + Math.sin(t * 47) * buzz, o[1] - fly * 0.13 - this.sink + Math.sin(t * 61) * buzz + Math.sin(t * 1.7) * 0.004, o[2]);
+    const act = this.act, fly = m.crash > 0 ? 0 : this.loft, pelvis = new THREE.Vector3(o[0] + Math.sin(t * 47) * buzz, o[1] - fly * 0.13 - this.dip * 0.15 - this.sink + Math.sin(t * 61) * buzz + Math.sin(t * 1.7) * 0.004, o[2]);
     const qh = R(3), qc = R(6), qs = qh.clone().slerp(qc, 0.5), qd = R(9);
     const bv = (b: B) => this.bind[b];
     const put = (b: B, p: THREE.Vector3, r: THREE.Quaternion) => { q[b].position.copy(p); q[b].quaternion.copy(r); };
@@ -284,8 +297,9 @@ export class RiderModel {
     const neck = tmp.a.copy(bv(B.head)).sub(bv(B.chest)).applyQuaternion(qc).add(chest).clone(); put(B.head, neck, qd);
 
     // Feet stay glued to the deck, whatever the board is doing.
-    const by = this.board.rotation.y, tilt = this.deck.rotation.z, up = this.deck.position.y, foot = (z: number, toe: number) => ({
-      pos: new THREE.Vector3(0.012, 0.13 - up, z).applyAxisAngle(AXIS, tilt).add(tmp.b.set(0, up, 0)).applyAxisAngle(UP, by).applyAxisAngle(AXIS, this.roll), yaw: toe - by * 0.96,
+    if (this.lead > 0.01) q[B.head].quaternion.premultiply(turn.setFromAxisAngle(UP, -this.lead)); // eyes ahead of the turn
+    const by = this.by, tilt = this.deck.rotation.z, up = this.deck.position.y, foot = (z: number, toe: number) => ({
+      pos: new THREE.Vector3(0.012, 0.13 - up, z).applyAxisAngle(AXIS, tilt).add(tmp.b.set(0, up, 0)).applyAxisAngle(UP, by).applyQuaternion(this.held).applyAxisAngle(AXIS, this.roll), yaw: toe - by * 0.96,
     });
     const L = foot(-0.2, 0.75), Rf = foot(0.22, 1.2);
     const down = m.crash > 0, F = this.now; if (down) [L, Rf].forEach((f, i) => { const n = FEET + i * 5; f.pos.set(F[n], F[n + 1], F[n + 2]); f.yaw = F[n + 3]; }); else { this.feet[0].copy(L.pos); this.feet[1].copy(Rf.pos); }
@@ -296,9 +310,9 @@ export class RiderModel {
     }
     const leg = (o3: number, f: { pos: THREE.Vector3; yaw: number }) => {
       const hip = tmp.a.copy(bv(B.thighL + o3)).sub(bv(B.hips)).applyQuaternion(qh).add(pelvis).clone();
-      const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, down ? 0 : this.roll + tilt * (1 - this.kick * (o3 ? 1 : 0))).multiply(turn.setFromAxisAngle(UP, -f.yaw)); if (down) fq.multiply(turn.setFromAxisAngle(SIDE, -F[FEET + (o3 ? 9 : 4)])); // the body leans, the deck leans less: soles follow the deck
+      const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, down ? 0 : this.roll); if (!down) fq.multiply(this.held).multiply(turn.setFromAxisAngle(AXIS, tilt * (1 - this.kick * (o3 ? 1 : 0)))); fq.multiply(turn.setFromAxisAngle(UP, -f.yaw)); if (down) fq.multiply(turn.setFromAxisAngle(SIDE, -F[FEET + (o3 ? 9 : 4)])); // the body leans, the deck leans less: soles follow the deck
       const ankle = new THREE.Vector3(0, this.sole, 0.035).applyQuaternion(fq).add(f.pos);
-      const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw));
+      const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw)); if (!down && !o3 && act.grab > 0) knee.normalize().lerp(tmp.b.set(-0.62, 0.35, -0.7), act.grab); // the front knee beside the chest, not in it
       this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, this.len.thigh, this.len.shin, 1); put(B.footL + o3, ankle, fq);
     };
     leg(0, L); leg(3, Rf);
@@ -313,13 +327,19 @@ export class RiderModel {
         const L = (this.len.uarm + this.len.farm) * 0.985, drop = s.y - hand.y, most = Math.sqrt(Math.max(0.0025, L * L - drop * drop)), wide = Math.hypot(hand.x - s.x, hand.z - s.z), k = wide > most ? lerp(1, most / wide, flat) : 1; this.lack = flat > 0.3 ? drop - Math.sqrt(L * L - 0.09) : 0;
         hand.x = s.x + (hand.x - s.x) * k; hand.z = s.z + (hand.z - s.z) * k; hand.applyQuaternion(turn.copy(Q).invert());
       }
+      const hold = o3 && !down ? act.grab : 0; if (hold > 0) { // round the edge of the board, between the feet
+        const deck = turn.setFromAxisAngle(AXIS, this.roll).multiply(this.held).multiply(turn2.setFromAxisAngle(UP, by)).multiply(turn2.setFromAxisAngle(AXIS, tilt));
+        const f = tmp.d.set(...EDGE.fingers).normalize().applyQuaternion(deck), p = tmp.e.set(...EDGE.palm).normalize().applyQuaternion(deck);
+        HANDS[1].aim(grip, f, p); this.edge(tmp.b).addScaledVector(f, -GRIP.along).addScaledVector(p, -GRIP.out); hand.lerp(tmp.b, hold); if (hold === 1) { o[h] = hand.x; o[h + 1] = hand.y; o[h + 2] = hand.z; }
+      }
       const pole = new THREE.Vector3(o[e], o[e + 1], o[e + 2]);
       const wrist = this.limb(B.uarmL + o3, B.farmL + o3, sh, hand, pole, this.len.uarm, this.len.farm, -1);
-      q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion); if (!down) this.lay(o3 ? 1 : 0);
+      q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion); if (hold > 0) q[B.handL + o3].quaternion.slerp(grip, hold); else if (!down) this.lay(o3 ? 1 : 0);
     };
     arm(0, 12, 18); arm(3, 15, 21);
+    this.glove.morphTargetInfluences![0] = down ? 0 : act.grab;
     // The nitro bottles sit in the palms and point backwards.
-    this.jets.forEach((j, i) => { j.visible = this.fire > 0.03; if (!j.visible) return; j.position.copy(q[i ? B.handR : B.handL].position); j.position.y -= 0.045; j.position.z += 0.07; j.rotation.set(0.12, (i ? -1 : 1) * 0.1, 0); j.scale.setScalar(Math.min(1, this.fire * 3)); (j.children[1] as THREE.Mesh).scale.set(1, 1, this.fire * (0.85 + 0.2 * Math.sin(t * 71 + i * 2) + 0.1 * Math.sin(t * 113))); });
+    this.jets.forEach((j, i) => { j.visible = this.fire > 0.03; if (!j.visible) return; j.position.copy(q[i ? B.handR : B.handL].position); j.position.y -= 0.045; j.position.z += 0.07; j.rotation.set(0.12, (i ? -1 : 1) * 0.1, 0); j.scale.setScalar(Math.min(1, this.fire * 3) * (i ? 1 - act.grab : 1) + 1e-4); (j.children[1] as THREE.Mesh).scale.set(1, 1, this.fire * (0.85 + 0.2 * Math.sin(t * 71 + i * 2) + 0.1 * Math.sin(t * 113))); });
     this.glow.visible = this.fire > 0.03; (this.glow.material as THREE.ShaderMaterial).uniforms.k.value = this.fire * (0.85 + 0.15 * Math.sin(t * 83));
   }
 
@@ -338,6 +358,13 @@ export class RiderModel {
   }
   /** Light of the sparks on the road. */
   set heat(k: number) { this.hot.visible = k > 0.01; (this.hot.material as THREE.ShaderMaterial).uniforms.k.value = k; }
+
+  /** The edge of the board that a hand takes hold of in the air, seen from the body. */
+  edge(at: THREE.Vector3) { return at.set(EDGE.x, EDGE.y - this.deck.position.y, EDGE.z).applyAxisAngle(AXIS, this.deck.rotation.z).setY(at.y + this.deck.position.y).applyAxisAngle(UP, this.by).applyQuaternion(this.held).applyAxisAngle(AXIS, this.roll); }
+  /** The hollow of the hand that holds it, seen from the wrist. */
+  readonly gripAt = HANDS[1].from(new THREE.Vector3(GRIP.along, GRIP.out, 0)).toArray();
+  /** How firmly a hand holds the board, 0 to 1. */
+  get holding() { return this.act.grab; }
 
   /** Two-bone reach. `bend` is +1 for knees (pole points forward) and -1 for elbows. */
   private limb(b1: B, b2: B, from: THREE.Vector3, to: THREE.Vector3, pole: THREE.Vector3, l1: number, l2: number, bend: number) {
@@ -390,7 +417,9 @@ const flameMaterial = () => new THREE.ShaderMaterial({
 });
 const glowMaterial = () => new THREE.ShaderMaterial({ ...additive, uniforms: { k: { value: 0 } }, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'uniform float k; varying vec2 vU; void main(){ float a=max(0.,exp(-dot(vU,vU)*3.2)-.041); gl_FragColor=vec4(vec3(1.,.42,.14)*a*k*.26,1.); }' });
 
-const HANDS = [new Hand(false), new Hand(true)];
+const HANDS = [new Hand(false), new Hand(true)], REST: Trick = { pop: 0, grab: 0, spin: 0, land: 0 }, turn2 = new THREE.Quaternion(), grip = new THREE.Quaternion();
+/** Where the right hand holds the deck: the edge at the toes, between the feet. */
+const EDGE = { x: 0.122, y: 0.117, z: -0.03, fingers: [-0.6, -0.8, 0] as V3, palm: [-0.8, 0.6, 0] as V3 };
 const puckGeometry = new THREE.LatheGeometry([[0, PUCK.back], [PUCK.radius * 0.94, PUCK.back], [PUCK.radius, PUCK.back + 0.004], [PUCK.radius, PUCK.face - 0.006], [PUCK.radius * 0.84, PUCK.face], [0, PUCK.face]].map(([x, y]) => new THREE.Vector2(x, y - PUCK.face)), 26);
 const FWD = new THREE.Vector3(0, 0, -1), AXIS = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), UP = new THREE.Vector3(0, 1, 0), turn = new THREE.Quaternion();
 

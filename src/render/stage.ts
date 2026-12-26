@@ -148,7 +148,7 @@ export class Stage {
     if (Math.abs(r.d) > this.world.track.half + 0.3) root.position.y = Math.max(root.position.y - 0.05, this.world.land.heightAt(r.s, r.d) + 0.05);
     const h = r.h ?? 0; root.position.y += h; model.climb = damp(model.climb, m.climb ?? 0, m.climb ? 22 : 5, dt);
     root.quaternion.setFromEuler(slope.set(Math.atan(model.climb) - Math.atan(f.grade), -f.heading, 0, 'YXZ')).multiply(spin.setFromAxisAngle(UP, -r.psi)); // turned within the slope, so that the board lies flat on it
-    model.update(m, dt); this.scrape(id, model, m, dt);
+    model.update(m, dt); if (model.whirl) root.quaternion.multiply(spin.setFromAxisAngle(UP, -model.whirl)); this.scrape(id, model, m, dt);
     if ((m.slide > 0.35 || (m.crash > 0 && m.crash < TUNE.crashTime - 0.8)) && m.v > 5) {
       const h = f.heading + r.psi, n = m.v > 14 ? 2 : 1;
       for (let i = 0; i < n; i++) this.smoke.puff(root.position, Math.sin(h) * m.v * 0.55, -Math.cos(h) * m.v * 0.55, m.crash > 0 || Math.abs(r.d) > this.world.track.half ? 1 : 0, 0.75);
