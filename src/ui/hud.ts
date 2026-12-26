@@ -34,7 +34,7 @@ export class Hud {
     g.clearRect(0, 0, W, H); g.lineCap = 'round'; g.lineJoin = 'round';
     const line = (w: number, col: string) => { g.lineWidth = w; g.strokeStyle = col; g.beginPath(); for (let a = me.s - 45; a <= Math.min(track.length, me.s + 330); a += 9) g.lineTo(...at(a, 0)); g.stroke(); };
     const wide = track.half / 4.8; line(4 + 7 * wide, 'rgba(15,15,15,.6)'); line(7 * wide, '#fff'); line(7 * wide - 3.5, '#55534f');
-    const dot = (a: number, d: number, col: string, r: number) => { if (a < me.s - 45 || a > me.s + 330) return; g.fillStyle = col; g.beginPath(); g.arc(...at(a, d * 1.4), r, 0, 7); g.fill(); };
+    const dot = (a: number, d: number, col: string, r: number) => { if (a < me.s - 45 || a > Math.min(track.length, me.s + 330)) return; g.fillStyle = col; g.beginPath(); g.arc(...at(a, d * 1.4), r, 0, 7); g.fill(); };
     if (track.length < me.s + 330) { const [a, b] = [at(track.length, -11), at(track.length, 11)]; g.lineWidth = 4; g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); }
     for (const q of traffic.cars) dot(traffic.at(q, t), q.d, '#ff4a34', 5); for (const o of others) dot(o.s, o.d, '#33d6b5', 6);
     const [x, y] = at(me.s, me.d); g.fillStyle = '#fff'; g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(x, y - 13); g.lineTo(x + 9, y + 9); g.lineTo(x, y + 4); g.lineTo(x - 9, y + 9); g.closePath(); g.stroke(); g.fill();
