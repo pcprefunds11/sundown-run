@@ -23,7 +23,7 @@ export class Hud {
     if (fuel !== this.fuel) { this.fuel = fuel; $('fuel').style.transform = `scaleX(${fuel / 100})`; $('t-nitro').style.setProperty('--n', fuel + '%'); }
     if (mode !== this.mode) { this.mode = mode; $('tank').className = $('t-nitro').dataset.mode = mode; this.text('tank-text', mode === 'full' ? 'Nitro full' : mode === 'low' ? 'Nitro refilling' : 'Nitro'); $('lines').classList.toggle('on', mode === 'burn'); }
     const down = r.crash > 0, live = sc.slideFeet > 12, on = down || live || sc.noteAge < 1.6;
-    if (down) this.text('note', 'Getting back up'); else if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text} +${sc.note.points}${sc.note.times > 1 ? `  ×${sc.note.times}` : ''}`);
+    if (down) this.text('note', 'Getting back up'); else if (live) this.text('note', `${Math.round(sc.slideFeet)} ft +${Math.round(sc.slidePoints)}`); else if (sc.note && on) this.text('note', `${sc.note.text}${sc.note.times > 1 ? ` ×${sc.note.times}` : ''}${sc.note.more ? `  ·  ${sc.note.more}` : ''}  +${sc.note.points}`);
     $('note').classList.toggle('on', on);
   }
 
@@ -33,7 +33,7 @@ export class Hud {
     const at = (a: number, d: number): [number, number] => { track.point(a, d, p); const x = p.x - f.x, z = p.z - f.z; return [cx + (x * c - z * s) * k, cy + (x * s + z * c) * k]; };
     g.clearRect(0, 0, W, H); g.lineCap = 'round'; g.lineJoin = 'round';
     const line = (w: number, col: string) => { g.lineWidth = w; g.strokeStyle = col; g.beginPath(); for (let a = me.s - 45; a <= Math.min(track.length, me.s + 330); a += 9) g.lineTo(...at(a, 0)); g.stroke(); };
-    line(11, 'rgba(15,15,15,.6)'); line(7, '#fff'); line(3.5, '#55534f');
+    const wide = track.half / 4.8; line(4 + 7 * wide, 'rgba(15,15,15,.6)'); line(7 * wide, '#fff'); line(7 * wide - 3.5, '#55534f');
     const dot = (a: number, d: number, col: string, r: number) => { if (a < me.s - 45 || a > me.s + 330) return; g.fillStyle = col; g.beginPath(); g.arc(...at(a, d * 1.4), r, 0, 7); g.fill(); };
     if (track.length < me.s + 330) { const [a, b] = [at(track.length, -11), at(track.length, 11)]; g.lineWidth = 4; g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); }
     for (const q of traffic.cars) dot(traffic.at(q, t), q.d, '#ff4a34', 5); for (const o of others) dot(o.s, o.d, '#33d6b5', 6);

@@ -3,7 +3,11 @@ import type { Track } from '../core/track';
 import type { VehicleKind } from '../core/courses';
 import type { Traffic } from '../game/traffic';
 import { vehicles, type VehicleModel } from './assets';
+import { lorryModel, rampModel, rampPlate } from './ramp';
 import { footprint, patch, time } from './shared';
+import type { Shade } from './shade';
+import { LEAD_IN } from '../core/track';
+import type { Parked } from '../core/street';
 
 /** What each surface of a vehicle is made of, in the order used by the model files: colour, roughness, metal, clear coat, glow by day, glow by night. */
 const STUFF: [string, number, number, number, number, number][] = [
@@ -16,21 +20,24 @@ const STUFF: [string, number, number, number, number, number][] = [
 const SECOND = ['#e8e2d2', '#c92f22', '#1e4f8c', '#e0a51c', '#1f7a4a', '#d9d6cc'];
 
 /** Some vehicles have one colour everywhere. */
-const ALWAYS: Partial<Record<VehicleKind, [string, string]>> = { cng: ['#17713f', '#e8e2d2'], tram: ['#b8461a', '#ead9b0'], taxi: ['#e6a817', '#20201f'] };
+/** The city's trolley buses. */
+const TROLLEY: [string, string] = ['#b9382a', '#e9dfca'];
+const ALWAYS: Partial<Record<VehicleKind, [string, string]>> = { cng: ['#17713f', '#e8e2d2'], tram: ['#b8461a', '#ead9b0'], taxi: ['#e6a817', '#20201f'], ramp: ['#b8342a', '#e8e2d2'] };
 
 /** One material draws a whole vehicle: colour and finish come from a small table, corners are shaded, wheels turn. */
-function coat(paint: string, second: string, night: boolean) {
+function coat(paint: string, second: string, night: boolean, many = false) {
   const m = new THREE.MeshPhysicalMaterial({ roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.12 }), a: THREE.Vector4[] = [], b: THREE.Vector4[] = [], c = new THREE.Color();
   STUFF.forEach(([hex, rough, metal, clear, day, dark], i) => { c.set(i === 0 ? paint : i === 1 ? second : hex); a.push(new THREE.Vector4(c.r, c.g, c.b, rough)); b.push(new THREE.Vector4(metal, clear, night ? dark : day, 0)); });
-  return patch(m, 'car', (s) => {
-    s.uniforms.cA = { value: a }; s.uniforms.cB = { value: b }; s.uniforms.cT = time;
+  return patch(m, many ? 'cars' : 'car', (s) => {
+    s.uniforms.cA = { value: a }; s.uniforms.cB = { value: b }; s.uniforms.cT = many ? { value: 0 } : time;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec4 kind; uniform vec4 cA[${STUFF.length}], cB[${STUFF.length}]; uniform float cT; varying vec4 vA; varying vec4 vB;`)
+      attribute vec4 kind; uniform vec4 cA[${STUFF.length}], cB[${STUFF.length}]; uniform float cT; varying vec4 vA; varying vec4 vB; ${many ? 'attribute vec4 each; varying float vLit;' : ''}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-        int ki=int(kind.x+.5); vA=cA[ki]; vB=cB[ki]; vB.w=kind.y; float wr=kind.w, wa=wr>0.?-cT*12./wr:0.; vec2 wc=vec2(wr,kind.z);
+        int ki=int(kind.x+.5); vA=cA[ki]; vB=cB[ki]; ${many ? 'if(ki==0) vA.rgb=each.rgb; vLit=each.a;' : ''} vB.w=kind.y; float wr=kind.w, wa=wr>0.?-cT*12./wr:0.; vec2 wc=vec2(wr,kind.z);
         if(wr>0.){ float c=cos(wa), n=sin(wa); objectNormal.yz=mat2(c,n,-n,c)*objectNormal.yz; }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         if(wr>0.){ float c=cos(wa), n=sin(wa); transformed.yz=mat2(c,n,-n,c)*(transformed.yz-wc)+wc; }`);
+    if (many) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLit;').replace('#include <lights_fragment_maps>', '{ float sun=mix(1.,vLit,smoothstep(62.,84.,length(vViewPosition))); reflectedLight.directDiffuse*=sun; reflectedLight.directSpecular*=sun; clearcoatSpecularDirect*=sun; }\n#include <lights_fragment_maps>');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vA; varying vec4 vB;')
       .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'float shade=vB.w; vec4 diffuseColor=vec4(vA.rgb*mix(.7,1.,shade),1.);')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=vA.a;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=vB.x;')
@@ -53,6 +60,11 @@ function thin(g: THREE.BufferGeometry, cell: number) {
   const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); o.setAttribute('kind', new THREE.Float32BufferAttribute(kind, 4)); o.setIndex(idx); return o;
 }
 const far = new Map<VehicleKind, THREE.BufferGeometry>();
+const last = new Map<VehicleKind, THREE.BufferGeometry>();
+const farthest = (k: VehicleKind) => { let g = last.get(k); if (!g) last.set(k, (g = thin(vehicles[k].body, k === 'bus' || k === 'truck' ? 0.24 : 0.17))); return g; };
+const tiny = new Map<VehicleKind, THREE.BufferGeometry>();
+/** A car as a shape and a colour, for the far end of a long street. */
+const speck = (k: VehicleKind) => { let g = tiny.get(k); if (!g) tiny.set(k, (g = thin(vehicles[k].body, 0.42))); return g; };
 const farther = (k: VehicleKind) => { let g = far.get(k); if (!g) far.set(k, (g = thin(vehicles[k].body, k === 'bus' || k === 'truck' ? 0.11 : 0.075))); return g; };
 
 /** Number plates: made-up registrations, drawn once per map. */
@@ -65,16 +77,44 @@ function plateSheet(style: 'pale' | 'yellow' | 'green', seed: number) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
+const smooth = () => new THREE.MeshPhysicalMaterial({ color: '#0d1214', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.5, specularIntensity: 1, ior: 1.75, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true });
+
+/** Hundreds of cars at the kerb, drawn by kind: whole ones beside you, simpler ones down the street. */
+export class ParkedCars {
+  readonly group = new THREE.Group(); private own: { dispose(): void }[] = []; private was = -1e9;
+  private kinds: { list: { s: number; m: THREE.Matrix4; paint: number[] }[]; near: THREE.InstancedMesh; mid: THREE.InstancedMesh; far: THREE.InstancedMesh; speck: THREE.InstancedMesh; glass: THREE.InstancedMesh; mark: THREE.InstancedMesh }[] = [];
+  constructor(track: Track, cars: readonly (Parked & { /** round from the way of the street */ turn?: number })[], shade: Shade | null, private fine = true) {
+    const T = track.course.theme, keep = <M extends { dispose(): void }>(m: M) => { this.own.push(m); return m; }, mat = keep(coat('#ffffff', SECOND[0], !!T.sky.night, true)), taxi = keep(coat('#ffffff', '#20201f', !!T.sky.night, true)), glass = keep(smooth()), p = new THREE.Vector3(), q = new THREE.Vector3(), c = new THREE.Color(), o = new THREE.Object3D();
+    const px = shade?.map.image as { data: Uint8Array; width: number; height: number } | undefined, lit = (s: number, d: number) => { if (!shade || !px) return 1; if (Math.abs(d) > shade.wide) return 0.35; const x = Math.floor((d / (2 * shade.wide) + 0.5) * px.width), y = Math.floor(((s + LEAD_IN) / shade.long) * px.height); return px.data[y * px.width + x] / 255; };
+    for (const kind of new Set(cars.map((x) => x.kind))) {
+      const v = vehicles[kind], mine = cars.filter((x) => x.kind === kind), n = mine.length, list = mine.map((x) => {
+        track.point(x.s - 1.4, x.d, p); track.point(x.s + 1.4, x.d, q); o.position.copy(p).add(q).multiplyScalar(0.5); const to = x.dir > 0 ? o.position.clone().multiplyScalar(2).sub(q) : q; o.lookAt(to); if (x.turn) o.rotateY(x.turn); o.updateMatrix(); const f = ALWAYS[kind]; c.set(f ? f[0] : T.paints[x.color % T.paints.length]); return { s: x.s, m: o.matrix.clone(), paint: [c.r, c.g, c.b, lit(x.s, x.d)] };
+      });
+      const some = (g0: THREE.BufferGeometry, m: THREE.Material, tint: boolean) => { const g = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g0.attributes)) g.setAttribute(k, a); g.setIndex(g0.index); if (tint) g.setAttribute('each', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4)); const x = new THREE.InstancedMesh(g, m, n); x.count = 0; x.frustumCulled = false; this.group.add(x); keep(x); return x; };
+      const paint = kind === 'taxi' ? taxi : mat, near = some(v.body, paint, true), mid = some(farther(kind), paint, true), far_ = some(farthest(kind), paint, true), dot = some(speck(kind), paint, true), gl = some(v.glass, glass, false), [L, W] = v.size, f = footprint(W * 2 + 1.1, L * 2 + 1.1, [W - 0.3, L - 0.35], [], 0.5, 0.8), mark = some(f.geometry.clone().translate(0, 0.014, v.mid), keep(f.material as THREE.Material), false);
+      near.castShadow = near.receiveShadow = mid.castShadow = mid.receiveShadow = true; far_.castShadow = far_.receiveShadow = true; gl.renderOrder = 2; mark.renderOrder = 1; this.kinds.push({ list, near, mid, far: far_, speck: dot, glass: gl, mark });
+    }
+  }
+  update(s: number) {
+    if (Math.abs(s - this.was) < 3) return; this.was = s;
+    for (const k of this.kinds) {
+      let a = 0, b = 0, c = 0, e = 0, g = 0; const put = (o: THREE.InstancedMesh, i: number, x: { m: THREE.Matrix4; paint: number[] }) => { o.setMatrixAt(i, x.m); (o.geometry.attributes.each as THREE.InstancedBufferAttribute | undefined)?.array.set(x.paint, i * 4); };
+      for (const x of k.list) { const d = x.s - s; if (d < -9 || d > 430) continue; if (d < 13 && this.fine) put(k.near, a++, x); else if (d < (this.fine ? 38 : 7)) put(k.mid, b++, x); else if (d < (this.fine ? 105 : 42)) put(k.far, c++, x); else put(k.speck, e++, x); if (d < 150) { put(k.glass, g, x); put(k.mark, g++, x); } }
+      for (const [o, n] of [[k.near, a], [k.mid, b], [k.far, c], [k.speck, e], [k.glass, g], [k.mark, g]] as const) { o.count = n; o.visible = n > 0; o.instanceMatrix.needsUpdate = true; const each = o.geometry.attributes.each; if (each) each.needsUpdate = true; }
+    }
+  }
+  dispose() { for (const m of this.own) m.dispose(); }
+}
+
 export class Cars {
   readonly group = new THREE.Group();
   private meshes: THREE.Group[] = []; private own: { dispose(): void }[] = [];
   private p = new THREE.Vector3(); private q = new THREE.Vector3();
   constructor(private track: Track, private traffic: Traffic) {
-    const T = track.course.theme, night = !!T.sky.night, keep = <M extends { dispose(): void }>(m: M) => { this.own.push(m); return m; };
+    vehicles.ramp ??= rampModel(); vehicles.lorry ??= lorryModel(); const T = track.course.theme, night = !!T.sky.night, keep = <M extends { dispose(): void }>(m: M) => { this.own.push(m); return m; };
     const paints = T.paints.map((c, i) => keep(coat(c, SECOND[i % SECOND.length], night)));
-    const always = new Map<VehicleKind, THREE.Material>(), coatOf = (k: VehicleKind, color: number) => { const f = ALWAYS[k]; if (!f) return paints[color % paints.length]; let m = always.get(k); if (!m) always.set(k, (m = keep(coat(f[0], f[1], night)))); return m; };
-    const glass = keep(new THREE.MeshPhysicalMaterial({ color: '#0d1214', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.5, specularIntensity: 1, ior: 1.75, side: THREE.DoubleSide, depthWrite: false }));
-    glass.forceSinglePass = true;
+    const always = new Map<VehicleKind, THREE.Material>(), coatOf = (k: VehicleKind, color: number) => { const f = k === 'bus' && T.street ? TROLLEY : ALWAYS[k]; if (!f) return paints[color % paints.length]; let m = always.get(k); if (!m) always.set(k, (m = keep(coat(f[0], f[1], night)))); return m; };
+    const glass = keep(smooth()), deck = traffic.cars.some((c) => c.kind === 'ramp') ? rampPlate() : null; if (deck) for (const x of [deck.plate, deck.steel, deck.arrows, deck.paint, deck.map]) keep(x);
     const sheet = keep(plateSheet(T.plates ?? 'pale', track.course.seed)), plate = keep(new THREE.MeshStandardMaterial({ map: sheet, roughness: 0.45, emissive: '#ffffff', emissiveMap: sheet, emissiveIntensity: night ? 0.35 : 0 }));
     const beam = night ? keep(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       vertexShader: 'varying vec2 vU; void main(){ vU=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 vU; void main(){ float y=vU.y, x=(vU.x-.5)*2.; float a=smoothstep(0.,.12,y)*pow(1.-y,1.6)*exp(-x*x*(7.-5.*y)); gl_FragColor=vec4(vec3(1.,.86,.62)*a*.8,1.); }' })) : null;
@@ -90,6 +130,7 @@ export class Cars {
       let s = shades.get(c.kind); if (!s) { const [L, W] = v.size; s = footprint(W * 2 + 1.1, L * 2 + 1.1, [W - 0.3, L - 0.35], v.wheels.flatMap((z) => [[-W + 0.2, z], [W - 0.2, z]] as [number, number][]), 0.5, 0.8); keep(s.geometry); keep(s.material as THREE.Material); shades.set(c.kind, s); }
       const f = new THREE.Mesh(s.geometry, s.material); f.position.set(0, 0.012, v.mid); f.renderOrder = 1; m.add(f);
       if (beam) { const o = new THREE.Mesh(beamPlane, beam); o.position.set(0, 0.03, -v.size[0]); m.add(o); }
+      if (deck && c.kind === 'ramp') for (const [g, x] of [[deck.plate, deck.steel], [deck.arrows, deck.paint]] as const) { const o = new THREE.Mesh(g, x); o.castShadow = o.receiveShadow = true; m.add(o); }
       this.meshes.push(m); this.group.add(m);
     });
   }
@@ -99,7 +140,7 @@ export class Cars {
       const s = this.traffic.at(c, t), m = this.meshes[i];
       m.visible = s > viewerS - 40 && s < viewerS + 420 && s < this.track.end - 5 && s > -130;
       if (!m.visible) return;
-      const near = Math.abs(s - viewerS) < 60; m.children[0].visible = near; m.children[1].visible = !near; m.children[3].visible = Math.abs(s - viewerS) < 110;
+      const near = Math.abs(s - viewerS) < (this.track.course.theme.street ? 34 : 60); m.children[0].visible = near; m.children[1].visible = !near; m.children[3].visible = Math.abs(s - viewerS) < 110;
       const dir = Math.sign(c.speed);
       this.track.point(s - 1.4, c.d, this.p); this.track.point(s + 1.4, c.d, this.q);
       m.position.copy(this.p).add(this.q).multiplyScalar(0.5);

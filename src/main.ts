@@ -192,7 +192,8 @@ class Game {
       let draft = 0; for (const o of this.others.values()) { const gap = o.r.s - me.s; if (gap > 1 && gap < 14 && Math.abs(o.r.d - me.d) < 1.1) draft = Math.max(draft, 1 - gap / 16); }
       const lap = me.lap, before = me.crashes, was = this.scoring.note, lit = me.burning, tank = me.nitro;
       if (this.away) driveRival(me, 0.4, track, traffic, t, this.input, this.near()); // the phone was busy: keep to the road until it is back
-      stepRider(me, this.input, track, STEP, draft, true);
+      stepRider(me, this.input, track, STEP, draft, true); const up = me.air > 0; traffic.lift(me, t, STEP);
+      if (up !== me.air > 0) { if (up) { const k = Math.min(1, me.landed / 1.4); this.sound.land(k); this.stage.bump(0.25 + 0.4 * k); if (me.landed > 0.35) navigator.vibrate?.(30 + 50 * k); } else this.sound.leap(); }
       if (traffic.hits(me, t)) crashRider(me);
       if (me.crashes > before) { this.sound.crash(); this.stage.bump(1); }
       this.scoring.step(me, traffic, t, STEP); if (this.scoring.note && this.scoring.note !== was) this.sound.points(this.scoring.note.times);
@@ -200,11 +201,11 @@ class Game {
       if (me.lap > lap) this.newLap(); else if (finished(me, track)) this.crossLine();
     } else { // roll out: arms up for the winner, head down for the rest
       this.coast += STEP; const stop = track.end - 130 - me.s; me.v = Math.max(0, damp(me.v, stop > 60 ? 11 : Math.max(0, stop * 0.16), 0.9, STEP));
-      me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.boost = damp(me.boost, 0, 6, STEP); me.burning = false; me.crash = 0; me.s += me.v * STEP;
+      me.d = damp(me.d, 1.9 * Math.sign(me.d || 1), 0.7, STEP); me.psi = damp(me.psi, 0, 4, STEP); me.lat = damp(me.lat, 0, 4, STEP); me.slide = damp(me.slide, 0, 6, STEP); me.tuck = damp(me.tuck, 0, 4, STEP); me.boost = damp(me.boost, 0, 6, STEP); me.burning = false; me.crash = 0; me.s += me.v * STEP; traffic.lift(me, t, STEP);
     }
     const near = this.near(); for (const q of this.cpus) {
-      if (q.finish === null) { driveRival(q.r, q.skill, track, traffic, t, q.input, near); stepRider(q.r, q.input, track, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (finished(q.r, track)) { q.finish = t; const o = this.others.get(q.id); if (o) o.finish = t; if (this.room) this.room.cpuDone({ id: q.id, time: t, points: 0 }); else this.events.done({ id: q.id, time: t, points: 0 }); } }
-      else { q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, laneFor(this.cpus.indexOf(q)) * 1.3, 0.6, STEP); }
+      if (q.finish === null) { driveRival(q.r, q.skill, track, traffic, t, q.input, near); stepRider(q.r, q.input, track, STEP); traffic.lift(q.r, t, STEP); if (traffic.hits(q.r, t)) crashRider(q.r); if (finished(q.r, track)) { q.finish = t; const o = this.others.get(q.id); if (o) o.finish = t; if (this.room) this.room.cpuDone({ id: q.id, time: t, points: 0 }); else this.events.done({ id: q.id, time: t, points: 0 }); } }
+      else { traffic.lift(q.r, t, STEP); q.r.v = damp(q.r.v, q.r.s > track.end - 150 ? 0 : 9, 0.8, STEP); q.r.s += q.r.v * STEP; q.r.slide = q.r.tuck = q.r.boost = 0; q.r.lat = damp(q.r.lat, 0, 3, STEP); q.r.d = damp(q.r.d, laneFor(this.cpus.indexOf(q)) * 1.3, 0.6, STEP); }
     }
     if (this.room) for (const o of this.others.values()) if (!this.cpus.some((q) => q.r === o.r)) this.follow(o);
     this.meet();
@@ -216,11 +217,11 @@ class Game {
   // ---- Riders among each other ----
   /** Nobody rides through anybody. Every browser moves its own rider, and the host the computer riders. */
   private meet() {
-    this.quiet -= STEP; const own = new Set(this.cpus.map((q) => q.r)), all = [{ id: 'me', r: this.me, mine: true, done: this.finish !== null }, ...[...this.others.values()].map((o) => ({ id: o.id, r: o.r, mine: own.has(o.r), done: o.finish !== null }))];
+    this.quiet -= STEP; const room = this.track.free - 0.25, own = new Set(this.cpus.map((q) => q.r)), all = [{ id: 'me', r: this.me, mine: true, done: this.finish !== null }, ...[...this.others.values()].map((o) => ({ id: o.id, r: o.r, mine: own.has(o.r), done: o.finish !== null }))];
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
       const a = all[i], b = all[j]; if ((!a.mine && !b.mine) || Math.abs(a.r.s - b.r.s) > 40) continue; const share = !a.mine ? 0 : !b.mine ? 1 : i === 0 ? 0.35 : 0.5;
-      if (a.done || b.done) { keepApart(a.r, b.r, share, STEP); continue; }
-      const key = a.id + ' ' + b.id; let e = this.meetings.get(key); if (!e) this.meetings.set(key, (e = new Encounter())); const m = e.step(a.r, b.r, share, STEP, { a: a.mine, b: b.mine }, this.t < SCRAMBLE); if (m) this.react(m, a.id, b.id);
+      if (a.done || b.done) { keepApart(a.r, b.r, share, STEP, room); continue; }
+      const key = a.id + ' ' + b.id; let e = this.meetings.get(key); if (!e) this.meetings.set(key, (e = new Encounter(room))); const m = e.step(a.r, b.r, share, STEP, { a: a.mine, b: b.mine }, this.t < SCRAMBLE); if (m) this.react(m, a.id, b.id);
     }
   }
   private react(m: Meeting, a: string, b: string) {
@@ -239,12 +240,13 @@ class Game {
     const s = p[1] + p[3] * Math.cos(p[4]) * age, d = p[2] + p[3] * Math.sin(p[4]) * age;
     const at = ridden(r, this.track) + p[3] * STEP; r.v = p[3]; placeAt(r, Math.abs(s - at) > 12 ? s : damp(at, s, 7, STEP), this.track); r.d = damp(r.d, d, 9, STEP);
     r.psi = damp(r.psi, p[4], 9, STEP); r.lat = damp(r.lat, p[5], 9, STEP); r.slide = Math.abs(p[6]); if (p[6]) r.slideDir = Math.sign(p[6]); r.tuck = p[7]; r.push = p[8]; r.crash = p[9]; r.boost = clamp01(p[10]);
+    r.air = p[11] > 0.02 ? r.air + STEP : 0; r.h = damp(r.h, p[11], 12, STEP);
   }
 
   /** The finish time a computer rider is heading for. */
   private forecast(q: Cpu) {
     const r = { ...q.r }, i = { ...q.input }; let t = Math.max(0, this.t); const limit = t + 90;
-    while (!finished(r, this.track) && t < limit) { driveRival(r, q.skill, this.track, this.traffic, t, i); stepRider(r, i, this.track, STEP); if (this.traffic.hits(r, t)) crashRider(r); t += STEP; }
+    while (!finished(r, this.track) && t < limit) { driveRival(r, q.skill, this.track, this.traffic, t, i); stepRider(r, i, this.track, STEP); this.traffic.lift(r, t, STEP); if (this.traffic.hits(r, t)) crashRider(r); t += STEP; }
     return t;
   }
   private newLap() {
@@ -273,7 +275,7 @@ class Game {
     if (this.sendIn <= 0) { this.sendIn = Math.max(this.sendIn + 1 / 15, 0); this.room.sendPose(packPose(this.t, this.me, ridden(this.me, this.track))); if (this.room.isHost) for (const q of this.cpus) this.room.sendCpu(q.id, packPose(this.t, q.r, ridden(q.r, this.track))); }
   }
 
-  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, side: r.d > 0 ? -1 : 1, boost: r.boost, wobble: r.wobble, sway: r.sway, end, idle: wait }; }
+  private motion(r: Rider, end: Ending) { const wait = this.t < 0; return { v: wait ? 0 : r.v, lat: r.lat, steer: r.steer, tuck: r.tuck, slide: r.slide, slideDir: r.slideDir, push: r.push, crash: r.crash, side: r.d > 0 ? -1 : 1, boost: r.boost, wobble: r.wobble, sway: r.sway, air: r.air > 0.12 ? 1 : 0, climb: r.h > 0 && r.air <= 0 ? r.up / Math.max(6, r.v) : 0, end, idle: wait }; }
   private spot = new THREE.Vector3();
 
   private draw(dt: number) {
@@ -283,7 +285,7 @@ class Game {
       const model = stage.placeRider(o.id, o.look, o.r, this.motion(o.r, ending(o.finish, all)), dt); if (ridden(o.r, this.track) > mine || (o.finish !== null && this.finish === null)) ahead++;
       model.root.visible = Math.abs(o.r.s - me.s) < 500 && model.root.position.distanceTo(stage.camera.position) > 2.1; // never fill the whole view
     }
-    stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost }, dt, this.finish !== null ? 1.15 : 0);
+    stage.chase({ s: me.s, d: me.d, v: this.t < 0 ? 0 : me.v, psi: me.psi, lat: me.lat, slide: me.slide, boost: me.boost, h: me.h }, dt, this.finish !== null ? 1.15 : 0);
     stage.render(dt, Math.max(0, this.t), me.s);
     const tags: { tag: HTMLElement; gap: number; half: number; tall: number; x: number; y: number }[] = [];
     // A name over a rider, and above it what the rider calls out.

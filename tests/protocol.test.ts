@@ -6,8 +6,9 @@ import { newRider } from '../src/game/physics';
 
 describe('messages from other browsers', () => {
   it('round-trips a pose', () => { const r = newRider(1.234, 56.789); expect(readPose(JSON.parse(JSON.stringify(packPose(3.2, r, 3056.789))))?.slice(0, 3)).toEqual([3.2, 3056.79, 1.23]); });
+  it('tells the others how high a jump is', () => { const r = newRider(1, 50); r.h = 2.345; expect(readPose(packPose(1, r, 50))?.[11]).toBe(2.35); });
   it('rejects broken poses', () => {
-    for (const bad of [null, {}, [1, 2], Array(11).fill('1'), Array(11).fill(NaN), [0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0]]) expect(readPose(bad)).toBeNull();
+    for (const bad of [null, {}, [1, 2], Array(12).fill('1'), Array(12).fill(NaN), Array(11).fill(0), [0, 1e9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, -1], [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 99]]) expect(readPose(bad)).toBeNull();
   });
   it('cleans names, looks and codes', () => {
     expect(cleanName('  A\u0000b\n c  ')).toBe('Ab c'); expect(cleanName('x'.repeat(50))).toHaveLength(14); expect(cleanName(5)).toBe('Rider'); expect(cleanName(' ')).toBe('Rider');

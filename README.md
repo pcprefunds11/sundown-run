@@ -21,8 +21,10 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 - **Friends:** *Make a room* gives a code and link. The same 10 seconds begin when the host presses Start. No computer riders here.
 - **One against one:** four rivals. Beat one to unlock the next.
 - **Laps:** a race is three runs down the hill. Crossing the line takes you back to the top at the same speed, and the music goes up a gear for the last lap.
-- **Roads:** every map is a real downhill: about 28% steep on average, always winding, never flat.
+- **Roads:** every map is a real downhill: about 28% steep on average, always winding, never flat. The one exception is the city avenue of San Francisco, which is straight: there you weave through the traffic.
 - **Nitro:** a full tank burns for about 3 seconds and refills by itself in about 20 seconds of riding. Slides and close passes fill it sooner.
+- **Close passes:** ride past a car without touching it and the game shows how close it was, in centimetres. Between two cars counts as *Through the gap*.
+- **Ramps:** in San Francisco some trucks drive with their loading ramp down. Come from behind, at least 25 mph faster than the truck, and fly over the cars in front of it.
 - **Combos:** tricks within 7 seconds of each other multiply, up to ×5. A crash ends the combo.
 - **Medals:** gold, silver and bronze times on every map.
 - **Riders:** eight to choose from.
@@ -39,7 +41,7 @@ Downhill longboard racing in the browser. Tuck for speed, slide into the bends, 
 | Chattogram | Bangladesh | hill road above the city and the port |
 | Neon Hill | Tokyo | cherry trees above the city lights and the tower |
 | Morro Alto | Rio | green hillside over the bay and Sugarloaf |
-| Fog Street | San Francisco | cable-car hill into the fog, the red bridge ahead |
+| Bayview Street | San Francisco | a wide avenue straight down to the bay: traffic both ways, cars parked at the kerb, shops, palms, and ramps to jump off |
 | Edelpass | Switzerland | meadows and hairpins under white peaks |
 | White Cliffs | Santorini | white village with blue domes over the sea |
 | Aurora Pass | Iceland | waterfalls off black cliffs |

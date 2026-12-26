@@ -229,7 +229,7 @@ export function buildBanners(land: Land) {
     for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) { g.fillStyle = (x + y) % 2 ? '#f3ead8' : '#161412'; g.fillRect(x * 44, y * 44, 44, 44); g.fillRect(2048 - 220 + x * 44, y * 44, 44, 44); }
     g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '700 150px "Barlow Condensed", Arial Narrow, sans-serif'; g.fillText(text, 1024, 102); g.font = '600 44px Barlow, sans-serif'; g.fillText(sub, 1024, 192);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: '#ffffff', emissiveIntensity: land.theme.sky.night ? 0.8 : 0.25, roughness: 0.8 }); m.userData.own = [t];
-    const f = track.frame(s), o = new THREE.Group(); o.position.set(f.x, f.y, f.z); o.rotation.y = -f.heading; const W = 2 * ROAD_HALF + 3.4, h = W / 9.3, steel = new THREE.MeshStandardMaterial({ color: '#2b2d31', roughness: 0.5, metalness: 0.5 });
+    const f = track.frame(s), o = new THREE.Group(); o.position.set(f.x, f.y, f.z); o.rotation.y = -f.heading; const W = 2 * track.half + 3.4, h = W / 9.3, steel = new THREE.MeshStandardMaterial({ color: '#2b2d31', roughness: 0.5, metalness: 0.5 });
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(W, h), m); plate.position.y = 5.6; o.add(plate); const back = plate.clone(); back.rotation.y = Math.PI; back.position.z = -0.12; o.add(back);
     for (const x of [-1, 1]) { const q = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 8.2, 8), steel); q.position.set((x * W) / 2, 2.4, -0.06); q.castShadow = true; o.add(q); } plate.castShadow = true; group.add(o);
   };

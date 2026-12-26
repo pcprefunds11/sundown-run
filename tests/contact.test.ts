@@ -88,7 +88,7 @@ describe('never through each other', () => {
     const track = new Track(id), traffic = new Traffic(track, 5), all = [0.55, 0.85, 0.7, 1].map((skill, i) => ({ skill, r: newRider(laneFor(i)), input: { ...NO_INPUT } })), near = all.map((q) => q.r), pairs = new Map<string, Encounter>();
     let through = 0, falls = 0, t = 0; const on = () => all.filter((q) => !finished(q.r, track));
     for (; t < 200 && on().length > 1; t += DT) {
-      const now = on(); for (const q of now) { driveRival(q.r, q.skill, track, traffic, t, q.input, near); stepRider(q.r, q.input, track, DT); if (traffic.hits(q.r, t)) crashRider(q.r); }
+      const now = on(); for (const q of now) { driveRival(q.r, q.skill, track, traffic, t, q.input, near); stepRider(q.r, q.input, track, DT); traffic.lift(q.r, t, DT); if (traffic.hits(q.r, t)) crashRider(q.r); }
       for (let i = 0; i < now.length; i++) for (let j = i + 1; j < now.length; j++) {
         const a = now[i], b = now[j], key = `${all.indexOf(a)} ${all.indexOf(b)}`; let e = pairs.get(key); if (!e) pairs.set(key, (e = new Encounter()));
         if (e.step(a.r, b.r, 0.5, DT)?.kind === 'fall') falls++; if (Math.hypot((a.r.s - b.r.s) / 1.6, (a.r.d - b.r.d) / 0.9) < 0.6) through++;

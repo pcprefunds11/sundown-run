@@ -8,6 +8,7 @@ const LONG = 1.8, WIDE = 1, SLIDING = 0.35;
 const LYING = 0.8;
 /** Two riders glide apart at most this fast, in m/s, and the one behind takes on the speed of the one in front at this rate. */
 const GLIDE = 2.4, HOLD = 9;
+/** Riders are never pushed further out than this, on an ordinary road. */
 const EDGE = ROAD_HALF - 0.25;
 const width = (a: Rider, b: Rider) => WIDE + (a.crash > 0 || b.crash > 0 ? LYING : SLIDING * Math.max(a.slide, b.slide));
 /** Sideways speed, to the right. */
@@ -19,14 +20,15 @@ const across = (r: Rider) => r.v * Math.sin(r.psi);
  * Whoever comes up to a rider lying on the road swerves around, in good time.
  * Returns how deep they were in each other in metres, 0 when they do not touch.
  */
-export function keepApart(a: Rider, b: Rider, share: number, dt: number) {
+export function keepApart(a: Rider, b: Rider, share: number, dt: number, edge = EDGE) {
+  if (Math.abs(a.h - b.h) > 1.1) return 0; // one flies over the other
   const ds = b.s - a.s, dd = b.d - a.d, one = a.crash > 0 !== b.crash > 0, both = a.crash > 0 && b.crash > 0;
   const comes = Math.max(0, (a.v - b.v) * Math.sign(ds)), long = LONG + (both ? 0.5 : one ? LYING + 0.25 * comes : 0.08 * Math.max(0, comes - 8)); if (Math.abs(ds) >= long) return 0;
   const wide = width(a, b), deep = wide * Math.sqrt(1 - (ds / long) ** 2) - Math.abs(dd); if (deep <= 0) return 0;
   if (one) { if (share === (a.crash > 0 ? 1 : 0)) return deep; share = a.crash > 0 ? 0 : 1; }
   // One behind the other in the same line: whoever can move goes to the side that has more road.
   const side = Math.abs(dd) > 0.02 ? Math.sign(dd) : a.d + b.d > 0 === share >= 0.5 ? 1 : -1, soft = deep * (1 - Math.exp(-(both ? 7 : 15) * dt)), move = both || one ? soft : Math.min(soft, GLIDE * dt);
-  const shift = (r: Rider, by: number) => { const to = by > 0 ? Math.min(Math.max(r.d, EDGE), r.d + by) : Math.max(Math.min(r.d, -EDGE), r.d + by), rest = by - (to - r.d); r.d = to; return rest; };
+  const shift = (r: Rider, by: number) => { const to = by > 0 ? Math.min(Math.max(r.d, edge), r.d + by) : Math.max(Math.min(r.d, -edge), r.d + by), rest = by - (to - r.d); r.d = to; return rest; };
   // What one cannot give because the road ends there, the other gives, if it may move at all.
   const left = shift(a, -side * move * share); if (share < 1) { const rest = shift(b, side * move * (1 - share) - left); if (share > 0) shift(a, -rest); }
   // Steering into each other only keeps them side by side.
@@ -59,11 +61,13 @@ const GUILTY = 0.4;
 /** Watches two riders: keeps them apart, shakes them, throws off who hit too hard, and tells once what happened. */
 export class Encounter {
   private apart = 9; private rest = 0; private was = NaN; private news = 9; private lay = false; private up = 9;
+  /** `edge`: how far from the middle of the road they can be pushed. */
+  constructor(private edge = EDGE) {}
   /** `mine`: which of the two this browser moves. The other one's own browser decides about its falls. */
   step(a: Rider, b: Rider, share: number, dt: number, mine: { a: boolean; b: boolean } = { a: true, b: true }, scramble = false): Meeting | null {
     const ds = b.s - a.s, before = Number.isNaN(this.was) ? ds : this.was, by = blame(a, b), hit = (by.a + by.b) / TUNE.bumpFall, one = a.crash > 0 !== b.crash > 0, fast = Math.max(a.v, b.v) >= TUNE.bumpSpeed;
     this.up = a.crash > 0 || b.crash > 0 ? 0 : this.up + dt; const spared = this.up < UP_AGAIN || a.safe > 0 || b.safe > 0;
-    this.was = ds; this.rest -= dt; const deep = keepApart(a, b, share, dt), fromBehind = ds > 0.3;
+    this.was = ds; this.rest -= dt; const deep = keepApart(a, b, share, dt, this.edge), fromBehind = ds > 0.3;
     // Online, the other rider may have run into this one and fallen before the touch shows here: that still shakes.
     const far = mine.a === mine.b ? null : mine.a ? b : a, me = mine.a ? a : b; this.news += dt; if (far) { if (far.crash > 0 && !this.lay) this.news = 0; this.lay = far.crash > 0; }
     if (far && one && far.crash > 0 && this.news < 0.25 && this.rest <= 0 && me.safe <= 0 && Math.abs(ds) < 3.2 && Math.abs(b.d - a.d) < 1.4) { me.wobble = 1; this.rest = 3; return { kind: 'fall', hard: 1, fromBehind, fell: { a: a.crash > 0, b: b.crash > 0 } }; }
@@ -86,10 +90,10 @@ export class Encounter {
 }
 
 /** Where a rider steers to keep clear of the others, starting from where it wants to be. */
-export function giveRoom(r: Rider, want: number, near: readonly Rider[]) {
+export function giveRoom(r: Rider, want: number, near: readonly Rider[], free = ROAD_HALF) {
   for (const o of near) {
     if (o === r) continue; const gap = o.s - r.s, closing = r.v - o.v; if (gap < -2.8 || gap > Math.max(3.2, 4 + closing * 1.7)) continue;
-    const room = 1.5 + SLIDING * o.slide; let side = Math.abs(r.d - o.d) > 0.3 ? Math.sign(r.d - o.d) : o.d > 0 ? -1 : 1; if (Math.abs(o.d + side * room) > ROAD_HALF - 0.5 && gap > 1.5) side = -side;
+    const room = 1.5 + SLIDING * o.slide; let side = Math.abs(r.d - o.d) > 0.3 ? Math.sign(r.d - o.d) : o.d > 0 ? -1 : 1; if (Math.abs(o.d + side * room) > free - 0.5 && gap > 1.5) side = -side;
     const clear = o.d + side * room; if (side > 0 ? want < clear : want > clear) want = clear;
   }
   return want;

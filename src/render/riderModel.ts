@@ -105,7 +105,7 @@ const SLIDE_R = flatPose(mirrorPose(POSES.slide));
 
 export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'african'; shirt: string; accent: string; stripe: string; jeans: string; wheels: string }
 export type Ending = 'won' | 'lost' | null;
-export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; idle: boolean }
+export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; /** off the ground, 0 to 1, and how steep a ramp is on top of the road */ air?: number; climb?: number; idle: boolean }
 
 const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
 const eul = new THREE.Euler();
@@ -127,6 +127,7 @@ export class RiderModel {
   private bones: THREE.Bone[] = [];
   private bind: THREE.Vector3[] = [];
   private fall = -1; private side = 1; private from = new Float32Array(SIZE); private now = new Float32Array(SIZE); private feet = [new THREE.Vector3(), new THREE.Vector3()];
+  /** eased slope of the ramp under the board */ climb = 0; private flight = 0;
   private shaken = 0; private tilt = 0; private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
@@ -209,8 +210,8 @@ export class RiderModel {
     if (this.fall >= 0) { this.fall = -1; this.lean.position.set(0, 0, 0); this.lean.rotation.set(0, 0, 0); this.board.rotation.set(0, 0, 0); this.board.position.set(0, 0, 0); this.board.children[this.board.children.length - 1].visible = true; this.roll = this.tilt = this.yaw = this.kick = 0; this.seen = false; }
     const P = this.target, W: [Float32Array, number][] = [];
     const carve = clamp01(Math.abs(m.lat) / 7) * 0.85 + clamp01((m.v - 6) / 12) * 0.35;
-    const slide = clamp01(m.slide);
-    if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
+    const slide = clamp01(m.slide), air = m.air ?? 0; this.flight = damp(this.flight, air, air ? 7 : 11, dt); this.board.children[this.board.children.length - 1].visible = !air;
+    if (air) W.push([FLAT.crouch, 1]); else if (m.end) W.push([m.end === 'won' ? FLAT.cheer : FLAT.lost, 1]);
     else {
       const rest = 1 - slide, push = m.push * rest, jet = (m.boost ?? 0) * rest, tuck = m.tuck * rest * (1 - push) * (1 - jet), left = Math.max(0, rest * (1 - jet) - push - tuck);
       W.push([FLAT.boost, jet]);
@@ -226,7 +227,7 @@ export class RiderModel {
     this.yaw = damp(this.yaw, slide * m.slideDir * 1.22, 11, dt);
     this.lean.rotation.z = -this.roll;
     // All four wheels stay on the road. Only the deck leans, about its own long axis, and that turns the trucks.
-    this.board.rotation.set(0, -this.yaw - sw * 0.05, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
+    this.board.rotation.set(this.flight * 0.1, -this.yaw - sw * 0.05, 0); this.deck.rotation.z = -this.roll * 0.5 * Math.cos(this.yaw);
     const steer = this.roll * 0.35 * Math.cos(this.yaw); this.trucks[0].rotation.y = -steer; this.trucks[1].rotation.y = steer;
     this.spin += (m.v * dt) / AXLE; for (const w of this.wheels) w.rotation.x = -this.spin * Math.max(0.15, 1 - slide);
     this.stride += dt * 6.2; this.fire = damp(this.fire, m.boost ?? 0, 12, dt);
@@ -266,7 +267,7 @@ export class RiderModel {
   private solve(m: RiderMotion, slide: number) {
     const o = this.pose, q = this.bones, R = (i: number) => new THREE.Quaternion().setFromEuler(eul.set(-o[i + 1], -o[i], -o[i + 2], 'YXZ'));
     const buzz = clamp01(m.v / 28) * 0.004, t = time.value;
-    const pelvis = new THREE.Vector3(o[0] + Math.sin(t * 47) * buzz, o[1] + Math.sin(t * 61) * buzz + Math.sin(t * 1.7) * 0.004, o[2]);
+    const fly = m.crash > 0 ? 0 : this.flight, pelvis = new THREE.Vector3(o[0] + Math.sin(t * 47) * buzz, o[1] - fly * 0.13 + Math.sin(t * 61) * buzz + Math.sin(t * 1.7) * 0.004, o[2]);
     const qh = R(3), qc = R(6), qs = qh.clone().slerp(qc, 0.5), qd = R(9);
     const bv = (b: B) => this.bind[b];
     const put = (b: B, p: THREE.Vector3, r: THREE.Quaternion) => { q[b].position.copy(p); q[b].quaternion.copy(r); };
@@ -299,6 +300,7 @@ export class RiderModel {
       const sh = tmp.a.copy(bv(B.uarmL + o3)).sub(bv(B.chest)).applyQuaternion(qc).add(chest).clone();
       const hand = new THREE.Vector3(o[h], o[h + 1], o[h + 2]);
       if (this.shaken > 0.01) { const side = o3 ? 1 : -1, k = this.shaken; hand.x += side * 0.2 * k; hand.y += 0.12 * k; } // arms open a little to find the balance
+      if (fly > 0.01) { const side = o3 ? 1 : -1; hand.x += side * 0.24 * fly; hand.y += (o3 ? 0.42 : 0.3) * fly; hand.z += (o3 ? 0.06 : -0.1) * fly; } // arms spread like wings
       const pole = new THREE.Vector3(o[e], o[e + 1], o[e + 2]);
       const wrist = this.limb(B.uarmL + o3, B.farmL + o3, sh, hand, pole, this.len.uarm, this.len.farm, -1);
       q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion);
@@ -323,6 +325,24 @@ export class RiderModel {
     };
     set(b1, from, mid, this.bind[b2]); set(b2, mid, end, this.bind[b2 + 1]);
     return end;
+  }
+
+  /** Off the board, on two feet with the arms down: one plain shape. `zone` 0 = shirt, 1 = trousers, 2 = skin, 3 = shoes, 4 = hair; `swing` = left (+) or right (-) leg, shin, arm. */
+  freeze() {
+    const F = this.now.fill(0), feet = [[-0.095, 0, 0.0, -0.12, 0], [0.095, 0, 0.0, 0.12, 0]]; feet.forEach((f, i) => F.set(f, FEET + i * 5)); this.pose.set(flatPose({ p: [0, 0.94, 0], pe: [0, 0, 0], ce: [0, 0.03, 0], he: [0, 0.02, 0], hl: [-0.27, 0.8, -0.05], hr: [0.27, 0.8, -0.05], el: [-0.35, -0.1, 1], er: [0.35, -0.1, 1] }));
+    this.board.rotation.set(0, 0, 0); this.solve({ v: 0, lat: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, push: 0, crash: 1, idle: true }, 0); this.root.updateMatrixWorld(true);
+    const pos: number[] = [], zone: number[] = [], swing: number[] = [], idx: number[] = [], v = new THREE.Vector3(), CELL = 0.05; let k = -1;
+    const take = (g: THREE.BufferGeometry, z: number, at: (i: number) => void, bones: boolean) => {
+      const seen = new Map<string, number>(), n: number[] = [], to: number[] = [], J = g.attributes.skinIndex, W = g.attributes.skinWeight, first = pos.length / 3;
+      for (let i = 0; i < g.attributes.position.count; i++) {
+        at(i); const e = z === 2 && v.y > 1.45 ? 0.026 : CELL, key = `${Math.round(v.x / e)},${Math.round(v.y / e)},${Math.round(v.z / e)}`; let j = seen.get(key); if (j === undefined) { seen.set(key, (j = seen.size)); pos.push(0, 0, 0); zone.push(z); swing.push(0, 0, 0, 1); n.push(0); } to.push(j); n[j]++; const o = first + j; pos[o * 3] += v.x; pos[o * 3 + 1] += v.y; pos[o * 3 + 2] += v.z;
+        if (bones) for (let c = 0; c < 4; c++) { const b = J.getComponent(i, c), w = W.getComponent(i, c), leg = b >= B.thighL && b < B.thighL + 3 ? 1 : b >= B.thighL + 3 && b < B.thighL + 6 ? -1 : 0, arm = b >= B.uarmL && b < B.uarmL + 3 ? -1 : b >= B.uarmL + 3 && b < B.uarmL + 6 ? 1 : 0; swing[o * 4] += leg * w; if (leg && b !== B.thighL && b !== B.thighL + 3) swing[o * 4 + 1] += w; swing[o * 4 + 2] += arm * w; }
+      }
+      n.forEach((c, j) => { const o = first + j; for (let q = 0; q < 3; q++) { pos[o * 3 + q] /= c; swing[o * 4 + q] /= c; } }); const I = g.index!; for (let i = 0; i < I.count; i += 3) { const [a, b, c] = [to[I.getX(i)], to[I.getX(i + 1)], to[I.getX(i + 2)]]; if (a !== b && b !== c && a !== c) idx.push(first + a, first + b, first + c); }
+    };
+    for (const o of this.lean.children) if (o instanceof THREE.SkinnedMesh) { k++; const g = o.geometry as THREE.BufferGeometry; take(g, [0, 1, 2, 2, 3][k] ?? 3, (i) => { o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld); if (k === 1) v.y = Math.max(v.y, 0.05); }, true); }
+    const shell = this.bones[B.head].children[0] as THREE.Mesh, sp = shell.geometry.attributes.position; if (shell.geometry.index) take(shell.geometry, 4, (i) => { v.fromBufferAttribute(sp, i).multiplyScalar(0.93).applyMatrix4(shell.matrixWorld); v.y -= 0.004; }, false);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('zone', new THREE.Float32BufferAttribute(zone, 1)); g.setAttribute('swing', new THREE.Float32BufferAttribute(swing, 4)); g.setIndex(idx); g.computeVertexNormals(); return g;
   }
 
   dispose() { this.root.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m) { if (m.map instanceof THREE.CanvasTexture) m.map.dispose(); m.dispose(); } }); }
@@ -389,6 +409,9 @@ function gripShape() {
   s.bezierCurveTo(W * 1.12, -L * 0.4, W * 1.12, L * 0.4, W * 0.75, L * 0.72); s.bezierCurveTo(W * 0.7, L * 1.03, -W * 0.7, L * 1.03, -W * 0.75, L * 0.72);
   s.bezierCurveTo(-W * 1.12, L * 0.4, -W * 1.12, -L * 0.4, -W * 0.75, -L * 0.72); return s;
 }
+
+/** Somebody on foot, for the pavements. */
+export function onFoot(body: BodyKind) { const m = new RiderModel({ ...LOOKS[0], body }, false), g = m.freeze(); m.dispose(); return g; }
 
 export const LOOKS: RiderLook[] = [
   { body: 'm', skin: 'asian', shirt: '#d6d2ca', accent: '#ffc04a', stripe: '#e9e6df', jeans: '#b9bac0', wheels: '#e23a1c' },

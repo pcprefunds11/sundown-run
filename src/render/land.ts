@@ -15,8 +15,14 @@ export class Land {
   /** Hills of their own, placed in the world. */
   readonly mounds: { x: number; z: number; h: number; r: number; kind: Mound['kind'] }[];
   private west = Infinity; private north = 0;
+  /** Where the ground beside the road begins. */
+  readonly edge: number;
+  /** A city street ends at the water: a straight quay, `out` metres beyond the last stretch of road. */
+  readonly quay: { x: number; z: number; nx: number; nz: number; y: number } | null = null;
   constructor(readonly track: Track) {
-    this.theme = track.course.theme; const p = { x: 0, y: 0, z: 0 };
+    this.theme = track.course.theme; this.edge = track.half + 0.5;
+    if (this.theme.street) { const f = track.frame(track.end - 60), out = track.half + 13; this.quay = { nx: -Math.cos(f.heading), nz: -Math.sin(f.heading), x: f.x - Math.cos(f.heading) * out, z: f.z - Math.sin(f.heading) * out, y: f.y }; }
+     const p = { x: 0, y: 0, z: 0 };
     this.mounds = (this.theme.mounds ?? []).map((m) => { track.point(m.s, m.d, p); return { x: p.x, z: p.z, h: m.h, r: m.r, kind: m.kind }; });
     for (let i = 0; i < track.n; i += 8) this.west = Math.min(this.west, track.x[i]); this.north = track.z[track.n - 1];
   }
@@ -30,6 +36,9 @@ export class Land {
     return lerp(P.level + (fbm2(x * 0.004, z * 0.004, 3) - 0.4) * P.level * 1.1, -14, smoothstep(-10, 70, w));
   }
 
+  /** Metres from the quay out over the water, below zero on land. */
+  water(x: number, z: number) { const Q = this.quay; return Q ? (x - Q.x) * Q.nx + (z - Q.z) * Q.nz : -Infinity; }
+
   height(x: number, z: number) {
     const q = this.track.nearest(x, z, this.q);
     return this.profile(q.s, q.d, q.over, x, z);
@@ -38,6 +47,16 @@ export class Land {
     const p = this.track.point(s, d, this.p);
     return this.profile(s, d, 0, p.x, p.z);
   }
+
+  /** Height of the streets in a city: level with the avenue at every point of it, right up to the quay. */
+  street(x: number, z: number) { const q = this.track.nearest(x, z, this.q); return this.paved(this.track.frame(q.s).y, q.d, q.over, x, z); }
+  private paved(y: number, d: number, over: number, x: number, z: number) {
+    const Q = this.quay!, w = this.water(x, z);
+    // Streets that cross run level, so the whole hill is one slope. Near the water everything meets at the height of the quay.
+    const near = smoothstep(-150, -40, w), far = Math.max(0, Math.abs(d) - 300) + over; return Math.max(Q.y - 1, lerp(y, Q.y, near)) - Math.min(1, far * 0.002) * Math.max(0, y - Q.y) * 0.5;
+  }
+  /** The ground under a city lies a little lower than its pavements. */
+  private town(y: number, d: number, over: number, x: number, z: number) { return this.water(x, z) > -0.5 ? -9 : this.paved(y, d, over, x, z) - 0.38; }
 
   private m = { s: 0, y: 0 };
   /** Place along the road and road height, averaged over all stretches about equally near. */
@@ -50,8 +69,9 @@ export class Land {
   private near = new Float64Array(1024);
 
   private profile(s: number, d: number, over: number, x: number, z: number) {
-    const T = this.theme, t = this.track, e = Math.abs(d) - EDGE; let y = t.frame(s).y;
-    if (e <= 0 && !over) return y - 0.07;
+    const T = this.theme, t = this.track, e = Math.abs(d) - this.edge; let y = t.frame(s).y;
+    if (e <= 0 && !over) return y - (this.quay ? 0.38 : 0.07);
+    if (this.quay) return this.town(y, d, over, x, z);
     // Between two bends the nearest stretch changes abruptly. Averaging them there keeps the hills free of steps.
     const mix = smoothstep(22, 75, e); if (mix && !over) { const a = this.around(x, z); s = lerp(s, a.s, mix); y = lerp(y, a.y, mix); }
     const side = d < 0 ? T.left : T.right, shelf = side.shelf ?? 0, u = Math.max(0, e - shelf);
@@ -121,7 +141,7 @@ export class Land {
 }
 
 const COLS = [0, 0.35, 1.1, 2.1, 3.6, 5.6, 8, 11, 15, 20, 26, 33, 42, 53, 67, 85, 108, 122, 137, 155, 175, 199, 225, 256, 290, 327, 365];
-const LAT = [...COLS.map((c) => -EDGE - c).reverse(), ...COLS.map((c) => EDGE + c)];
+const across = (edge: number) => [...COLS.map((c) => -edge - c).reverse(), ...COLS.map((c) => edge + c)];
 export const CHUNK = 96;
 
 function groundMaterial(noise: THREE.Texture, T: Theme) {
@@ -177,12 +197,12 @@ export function onStrip(land: Land, s: number, side: number, e: number, out: THR
   const f = (c: number) => lerp(lerp(at(r, k, c), at(r, k + 1, c), u), lerp(at(r + 1, k, c), at(r + 1, k + 1, c), u), t); return out.set(f(0), f(1), f(2));
 }
 function shapeStrip(land: Land) {
-  const track = land.track, p = { x: 0, y: 0, z: 0 }, q = { s: 0, d: 0, over: 0 }, W = LAT.length, rows = Math.floor((track.end + LEAD_IN - 4) / STRIP) + 1, pos = new Float32Array(rows * W * 3);
+  const track = land.track, LAT = across(land.edge), p = { x: 0, y: 0, z: 0 }, q = { s: 0, d: 0, over: 0 }, W = LAT.length, rows = Math.floor((track.end + LEAD_IN - 4) / STRIP) + 1, pos = new Float32Array(rows * W * 3);
   // One column past the meeting line stays level, so that the crest between two stretches has no notches.
   const gap = LAT.map((_, j) => 0.5 + Math.abs(LAT[j]) - Math.min(Math.abs(LAT[j]), Math.abs(LAT[j - 1] ?? 1e9), Math.abs(LAT[j + 1] ?? 1e9)));
   for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
     const i = (r * W + j) * 3, far = Math.abs(LAT[j]); track.point(-LEAD_IN + r * STRIP, LAT[j], p); pos[i] = p.x; pos[i + 2] = p.z;
-    if (far <= EDGE) { pos[i + 1] = p.y - 0.09; continue; }
+    if (far <= land.edge) { pos[i + 1] = p.y - 0.09; continue; }
     // On the inside of a bend the outer columns reach across to another stretch of road. They dive under it there.
     track.nearest(p.x, p.z, q); const crossed = q.over ? 0 : far - Math.abs(q.d);
     pos[i + 1] = land.height(p.x, p.z) - (j === 0 || j === W - 1 ? 14 : 0) - Math.min(70, Math.max(0, crossed - gap[j]) * 0.9);
@@ -207,11 +227,11 @@ export function buildLand(land: Land, noise: THREE.Texture) {
   };
 
   // Detailed strip beside the road, in chunks so that off-screen parts are skipped.
-  const W = LAT.length, STEP = STRIP, { pos, rows } = strip(land), col = new Float32Array(rows * W * 3), info = new Float32Array(rows * W * 3);
+  const LAT = across(land.edge), W = LAT.length, STEP = STRIP, { pos, rows } = strip(land), col = new Float32Array(rows * W * 3), info = new Float32Array(rows * W * 3);
   const nor = new Float32Array(pos.length), A = new THREE.Vector3(), B = new THREE.Vector3();
   const at = (r: number, j: number) => (Math.max(0, Math.min(rows - 1, r)) * W + Math.max(0, Math.min(W - 1, j))) * 3;
   for (let r = 0; r < rows; r++) for (let j = 0; j < W; j++) {
-    const i = at(r, j), a = at(r + 1, j), b = at(r - 1, j), l = at(r, j - 1), k = at(r, j + 1), e = Math.abs(LAT[j]) - EDGE;
+    const i = at(r, j), a = at(r + 1, j), b = at(r - 1, j), l = at(r, j - 1), k = at(r, j + 1), e = Math.abs(LAT[j]) - land.edge;
     A.set(pos[a] - pos[b], pos[a + 1] - pos[b + 1], pos[a + 2] - pos[b + 2]);
     B.set(pos[k] - pos[l], pos[k + 1] - pos[l + 1], pos[k + 2] - pos[l + 2]);
     A.crossVectors(B, A).normalize(); if (A.y < 0) A.negate();

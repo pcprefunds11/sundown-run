@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Track, ROAD_HALF } from '../src/core/track';
 import { TUNE, LAPS, NO_INPUT, crashRider, finished, newRider, placeAt, ridden, stepRider, type Input } from '../src/game/physics';
-import { Traffic } from '../src/game/traffic';
+import { RAMP, SIZE, Traffic } from '../src/game/traffic';
+import { parkedCars } from '../src/core/street';
 import { driveRival } from '../src/game/rivals';
 import { Scoring, ending } from '../src/game/scoring';
 import { COURSES, COURSE_LIST, isCourse, type CourseId } from '../src/core/courses';
@@ -17,11 +18,12 @@ describe.each(ids)('%s', (id) => {
     for (let s = 1; s < track.end; s++) expect(track.frame(s).y).toBeLessThan(track.frame(s - 1).y);
   });
   it('is a real hill: steep all the way, with no long straights', () => {
+    const city = !!COURSES[id].theme.street; // a city avenue is straight on purpose: there the traffic is what you steer around
     let straight = 0, drop = track.frame(0).y - track.frame(track.length).y;
     expect(drop / track.length).toBeGreaterThan(0.25);
     for (let s = 0; s < track.length; s++) {
       expect(track.frame(s).grade).toBeGreaterThan(0.18);
-      straight = Math.abs(track.frame(s).curve) < 0.002 ? straight + 1 : 0; expect(straight).toBeLessThan(45);
+      straight = Math.abs(track.frame(s).curve) < 0.002 ? straight + 1 : 0; if (!city) expect(straight).toBeLessThan(45);
     }
   });
   it('maps (s, d) to the world and back', () => {
@@ -125,6 +127,25 @@ describe('how a rider ends the race', () => {
     expect(ending(80, [90, 85, 79])).toBe('lost');
     expect(ending(80, [])).toBe('won'); // a run alone
   });
+});
+
+describe('city street', () => {
+  const track = tracks.sanfran, S = track.course.theme.street!, quiet = () => { const t = new Traffic(track, 2); t.cars.length = 0; return t; };
+  it('has cars parked at both kerbs, never on a crossing and never where people ride', () => {
+    const P = parkedCars(track); expect(P.length).toBeGreaterThan(200); expect(parkedCars(track)).toEqual(P); for (const side of [-1, 1]) expect(P.filter((c) => c.d * side > 0).length).toBeGreaterThan(90);
+    for (const c of P) { expect(Math.abs(c.d) - SIZE[c.kind].d).toBeGreaterThan(track.free); expect(Math.abs(c.d) + SIZE[c.kind].d).toBeLessThan(track.half + 0.1); for (const x of track.crossings) expect(Math.abs(c.s - x) - SIZE[c.kind].s).toBeGreaterThan(S.cross); }
+  });
+  it('is a crash to ride into a parked car, and none to ride past it', () => { const T = quiet(), c = T.parked.find((q) => q.s > 200 && q.d > 0)!; expect(T.hits(newRider(c.d - 0.4, c.s), 0)?.kind).toBe(c.kind); expect(T.hits(newRider(track.free - 0.2, c.s), 0)).toBeNull(); });
+  it('stops at the kerb instead of riding into the shops', () => { const T = quiet(); T.parked.length = 0; const r = newRider(6, 300); r.v = 18; let out = 0; for (let i = 0; i < 360; i++) { stepRider(r, { ...NO_INPUT, steer: 1 }, track, DT); T.lift(r, 0, DT); out = Math.max(out, r.d); } expect(out).toBeLessThanOrEqual(track.half); expect(r.crashes).toBe(0); });
+  it('throws you off the ramp, over the cars, and back onto the road', () => {
+    for (const v of [25, 30, 35]) { const T = new Traffic(track, 2), ramp = T.cars.find((c) => c.kind === 'ramp')!, r = newRider(ramp.d, ramp.s0 - 14), sc = new Scoring(); r.v = v; let t = 0, top = 0, air = 0; while (t < 5) { stepRider(r, { ...NO_INPUT, tuck: true }, track, DT); r.d = ramp.d; r.psi = 0; T.lift(r, t, DT); expect(T.hits(r, t)).toBeNull(); sc.step(r, T, t, DT); top = Math.max(top, r.h); if (r.air) air += DT; t += DT; if (air && !r.air && !r.h) break; }
+      expect(top).toBeGreaterThan(RAMP.high + 0.4); expect(air).toBeGreaterThan(1); expect(air).toBeLessThan(2.6); expect(r.h).toBe(0); expect(sc.note?.text).toMatch(/Over/); expect(sc.points).toBeGreaterThan(0); }
+  });
+  it('leaves the start free: nobody is run over before they get going', () => {
+    for (let seed = 1; seed <= 60; seed++) { const T = new Traffic(track, seed); for (const d of [-2.4, -1.5, -0.5, 0.5, 1.5, 2.4]) { const r = newRider(d, 0); for (let t = 0; t < 5; t += DT * 2) { stepRider(r, NO_INPUT, track, DT * 2); r.d = d; r.psi = 0; expect(T.hits(r, t)).toBeNull(); } } }
+  });
+  it('is a crash to ride into the front or the side of the ramp truck', () => { const T = new Traffic(track, 2), ramp = T.cars.find((c) => c.kind === 'ramp')!, at = T.at(ramp, 0); expect(T.hits(newRider(ramp.d, at + 4), 0)?.kind).toBe('ramp'); });
+  it('leaves every other road on the ground', () => { const T = new Traffic(tracks.coast, 1), r = newRider(0, 50); r.v = 25; for (let i = 0; i < 600; i++) { stepRider(r, NO_INPUT, tracks.coast, DT); T.lift(r, i * DT, DT); expect(r.h).toBe(0); } expect(T.parked).toEqual([]); });
 });
 
 describe('laps', () => {

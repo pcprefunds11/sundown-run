@@ -1,7 +1,7 @@
 import { COURSES, type Course, type CourseId, type Segment } from './courses';
 import { clamp, lerp } from './math';
 
-/** Half the paved width in metres. */
+/** Half the paved width in metres of an ordinary road. A city street is wider: see `Track.half`. */
 export const ROAD_HALF = 4.7;
 /** Lane centres. Right lane goes downhill with you, left lane comes towards you. */
 export const LANE = 2.1;
@@ -20,6 +20,10 @@ export class Track {
   readonly end: number;
   /** Your own lane: right of centre, or left where people drive on the left. */
   readonly lane: number;
+  /** Half the paved width, and how far from the middle riders have room. */
+  readonly half: number; readonly free: number;
+  /** Middle of every crossing, in metres along the road. */
+  readonly crossings: number[] = [];
   readonly n: number;
   readonly x: Float64Array; readonly y: Float64Array; readonly z: Float64Array;
   readonly heading: Float64Array; readonly curve: Float64Array; readonly grade: Float64Array;
@@ -27,7 +31,8 @@ export class Track {
   constructor(id: CourseId) {
     const c = (this.course = COURSES[id]);
     const total = (l: Segment[]) => l.reduce((a, g) => a + g.len, 0);
-    this.length = total(c.race); this.lane = c.theme.leftHand ? -LANE : LANE;
+    this.length = total(c.race); this.lane = c.theme.leftHand ? -LANE : LANE; const S = c.theme.street; this.half = S?.half ?? ROAD_HALF; this.free = S?.free ?? ROAD_HALF;
+    let at = 0; for (const g of [...c.race, ...c.runout]) { if (g.cross) this.crossings.push(at + g.len / 2); at += g.len; }
     this.end = this.length + total(c.runout);
     const n = (this.n = LEAD_IN + this.end + 1);
     let curve = new Float64Array(n), grade = new Float64Array(n).fill(c.race[0].grade * 0.85);
@@ -38,7 +43,8 @@ export class Track {
     }
     grade[n - 1] = grade[n - 2];
     curve = blur(blur(curve, 14), 14);
-    grade = blur(blur(grade, 22), 22);
+    // City blocks are flat planes between their crossings; country roads roll.
+    grade = S ? blur(blur(grade, 5), 5) : blur(blur(grade, 22), 22);
     const x = new Float64Array(n), y = new Float64Array(n), z = new Float64Array(n), h = new Float64Array(n);
     h[LEAD_IN] = c.heading;
     for (let k = LEAD_IN + 1; k < n; k++) h[k] = h[k - 1] + curve[k];

@@ -1,4 +1,4 @@
-import { ROAD_HALF, type Frame, type Track } from '../core/track';
+import { type Frame, type Track } from '../core/track';
 import { clamp, clamp01, damp, lerp, smoothstep } from '../core/math';
 
 /** All handling numbers live here so the feel can be tuned in one place. */
@@ -45,11 +45,13 @@ export interface Rider {
   crash: number; crashes: number;
   /** pushed by another rider: 0 = steady, 1 = nearly off the board; and how far through the lean away and back */
   wobble: number; sway: number;
+  /** height above the road, how fast it grows, seconds in the air (0 = wheels down), and how long the last jump was, until it is counted */
+  h: number; up: number; air: number; landed: number;
 }
 
 export const newRider = (d = 0, s = 0): Rider => ({
   lap: 0, safe: 0, s, d, v: TUNE.startSpeed, psi: 0, steer: 0, tuck: 0, slide: 0, slideDir: 1, lat: 0,
-  push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0, wobble: 0, sway: 0,
+  push: 0, offroad: false, nitro: TUNE.boostAtStart, boost: 0, burning: false, crash: 0, crashes: 0, wobble: 0, sway: 0, h: 0, up: 0, air: 0, landed: 0,
 });
 
 /** Metres ridden since the start, over all laps. */
@@ -82,14 +84,15 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
     const slide = r.crash - TUNE.crashTime * 0.42, off = 1 - r.crash / (TUNE.crashTime * 0.12);
     r.v = slide > 0 ? r.v * Math.max(0, 1 - dt / (slide + dt)) : off > 0 ? Math.max(r.v, TUNE.respawnSpeed * Math.min(1, off * off * (3 - 2 * off))) : 0.4;
     r.s += r.v * dt; round(r, track);
-    r.d = damp(r.d, clamp(r.d, -ROAD_HALF, ROAD_HALF), 2, dt);
+    r.d = damp(r.d, clamp(r.d, -track.free, track.free), 2, dt);
     r.lat = 0;
     if (r.crash <= 0) {
-      r.crash = 0; r.v = TUNE.respawnSpeed; r.psi = 0; r.steer = 0;
-      r.d = clamp(r.d, -ROAD_HALF + 1.2, ROAD_HALF - 1.2);
+      const city = track.half > track.free; r.crash = 0; r.v = city ? TUNE.respawnSpeed * 1.4 : TUNE.respawnSpeed; r.psi = 0; r.steer = 0;
+      r.d = clamp(r.d, -track.free + 1.2, track.free - 1.2); if (city) r.safe = Math.max(r.safe, 2.4); // the next car is never far here
     }
     return;
   }
+  if (r.air > 0) { fly(r, track, dt); return; }
   r.steer = damp(r.steer, clamp(input.steer, -1, 1), 9, dt);
   if (r.wobble > 0) { steady(r, dt); r.psi += r.wobble * 0.12 * Math.cos(r.sway) * dt; }
   const sliding = input.slide && r.v > 7;
@@ -100,7 +103,7 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
     r.slide = damp(r.slide, 0, 12, dt);
   }
   r.slide = damp(r.slide, sliding ? 1 : 0, sliding ? 8 : 6, dt);
-  r.offroad = Math.abs(r.d) > ROAD_HALF;
+  r.offroad = Math.abs(r.d) > track.half;
   const v = Math.max(r.v, 7), roadYaw = f.curve * r.v * Math.cos(r.psi), dirt = r.offroad ? TUNE.offroadGrip : 1;
   // How hard the bend pushes the rider away from where the player steers, and how firmly the player steers.
   const push = roadYaw * r.v * Math.sign(r.steer), will = aid ? smoothstep(0.35, 0.8, Math.abs(r.steer)) : 0;
@@ -135,7 +138,18 @@ export function stepRider(r: Rider, input: Input, track: Track, dt: number, draf
   r.d += r.v * Math.sin(r.psi) * dt;
   r.s += (r.v * Math.cos(r.psi) * dt) / Math.max(0.4, 1 - f.curve * r.d);
   round(r, track);
-  if (Math.abs(r.d) > ROAD_HALF + TUNE.edge) crashRider(r);
+  if (track.half > track.free) kerb(r, track); else if (Math.abs(r.d) > track.half + TUNE.edge) crashRider(r);
+}
+/** A kerb holds the board on the street. It only costs speed. */
+function kerb(r: Rider, track: Track) {
+  const edge = track.half - 0.35, side = Math.sign(r.d); if (Math.abs(r.d) <= edge) return;
+  r.d = side * edge; if (r.psi * side > 0) { r.v *= 1 - Math.min(0.5, Math.abs(r.psi)); r.psi = 0; }
+}
+/** In the air: no wheels to steer or brake with, only the wind. */
+function fly(r: Rider, track: Track, dt: number) {
+  r.steer = damp(r.steer, 0, 6, dt); r.slide = damp(r.slide, 0, 8, dt); r.tuck = damp(r.tuck, 1, 5, dt); r.boost = damp(r.boost, 0, 6, dt); r.burning = false; r.push = 0; r.lat = damp(r.lat, 0, 6, dt); r.offroad = false;
+  r.psi = damp(clamp(r.psi - f.curve * r.v * dt, -0.55, 0.55), 0, 0.8, dt); r.v = Math.max(0.5, r.v + (TUNE.gravity * f.grade * 0.6 - TUNE.dragTuck * r.v * r.v) * dt);
+  r.d += r.v * Math.sin(r.psi) * dt; r.s += (r.v * Math.cos(r.psi) * dt) / Math.max(0.4, 1 - f.curve * r.d); round(r, track); if (track.half > track.free) kerb(r, track);
 }
 
 export const MPH = 2.23694;

@@ -1,7 +1,7 @@
 import { COURSE_LIST, isCourse, type CourseId } from '../core/courses';
 import type { Rider } from '../game/physics';
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 export const MAX_RIDERS = 4;
 /** Seconds others can join before a race starts. */
 export const JOIN_SECS = 10;
@@ -17,7 +17,7 @@ export interface Go { course: CourseId; seed: number; grid: string[]; riders: Pl
 export interface RoomState { code: string; open: boolean; phase: Phase; course: CourseId; host: string; players: PlayerInfo[]; startsIn: number | null }
 
 /** race time, metres ridden over all laps, d, v, psi, lat, slide × direction, tuck, push, crash, nitro flame */
-export type Pose = [number, number, number, number, number, number, number, number, number, number, number];
+export type Pose = [number, number, number, number, number, number, number, number, number, number, number, number];
 
 export type ToHost =
   | { k: 'hello'; p: number; name: string; look: number; now: boolean }
@@ -33,13 +33,13 @@ export type ToGuest =
   | { k: 'no'; why: 'full' | 'version' | 'busy' };
 
 const r = (x: number, m: number) => Math.round(x * m) / m;
-export const packPose = (t: number, a: Rider, total: number): Pose => [r(t, 1000), r(total, 100), r(a.d, 100), r(a.v, 100), r(a.psi, 1000), r(a.lat, 10), r(a.slide * a.slideDir, 100), r(a.tuck, 100), r(a.push, 10), r(a.crash, 10), r(a.boost, 10)];
+export const packPose = (t: number, a: Rider, total: number): Pose => [r(t, 1000), r(total, 100), r(a.d, 100), r(a.v, 100), r(a.psi, 1000), r(a.lat, 10), r(a.slide * a.slideDir, 100), r(a.tuck, 100), r(a.push, 10), r(a.crash, 10), r(a.boost, 10), r(a.h, 100)];
 
 /** Everything from another browser is checked before use. */
 export function readPose(x: unknown): Pose | null {
-  if (!Array.isArray(x) || x.length !== 11 || !x.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
-  const [t, s, d, v] = x as number[];
-  if (Math.abs(t) > 3600 || s < -200 || s > 1e4 || Math.abs(d) > 60 || v < 0 || v > 90) return null;
+  if (!Array.isArray(x) || x.length !== 12 || !x.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [t, s, d, v] = x as number[], h = x[11] as number;
+  if (Math.abs(t) > 3600 || s < -200 || s > 1e4 || Math.abs(d) > 60 || v < 0 || v > 90 || h < 0 || h > 30) return null;
   return x as Pose;
 }
 export function cleanName(x: unknown) {

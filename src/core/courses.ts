@@ -2,6 +2,7 @@ export interface Segment {
   /** metres */ len: number;
   /** total degrees turned over the segment, positive = right */ turn: number;
   /** downhill slope, 0.2 = 20%. Longboards need a real hill: keep it above 0.2. */ grade: number;
+  /** another street crosses here */ cross?: boolean;
 }
 export type CourseId = 'coast' | 'canyon' | 'bandarban' | 'chattogram' | 'tokyo' | 'rio' | 'sanfran' | 'alps' | 'santorini' | 'iceland' | 'morocco' | 'cabot';
 type RGB = [number, number, number];
@@ -13,9 +14,11 @@ export interface Plants { kind: TreeKind; /** metres between them */ every: numb
 export type TownStyle = 'favela' | 'victorian' | 'apartments' | 'chalet' | 'cyclades' | 'bamboo' | 'nordic';
 export interface Town { style: TownStyle; /** rows of buildings: nearest edge, spread, spacing along the road, floors */ rows: { d: number; spread: number; every: number; floors: [number, number]; side: -1 | 0 | 1; chance?: number; /** part of the way down where they begin */ from?: number }[] }
 export type BirdKind = 'gull' | 'eagle' | 'egret' | 'kite' | 'pigeon' | 'dove' | 'macaw' | 'goose' | 'stork';
+/** A city avenue instead of a mountain road. All in metres from the middle of the street. */
+export interface Street { /** to the kerb */ half: number; /** how far riders have room: cars are parked beyond */ free: number; /** middle of the lanes on each side */ lanes: number[]; /** middle of the parked cars */ park: number; /** width of the pavement */ walk: number; /** half the width of the streets that cross */ cross: number }
 /** A hill of its own beside the road: metres along and across, height, radius. */
 export interface Mound { s: number; d: number; h: number; r: number; kind: 'dome' | 'mesa' | 'peak' }
-export type VehicleKind = 'estate' | 'pickup' | 'van' | 'cng' | 'bus' | 'truck' | 'jeep' | 'taxi' | 'kei' | 'sedan' | 'suv' | 'hatch' | 'coupe' | 'tram';
+export type VehicleKind = 'estate' | 'pickup' | 'van' | 'cng' | 'bus' | 'truck' | 'jeep' | 'taxi' | 'kei' | 'sedan' | 'suv' | 'hatch' | 'coupe' | 'tram' | /** plain white delivery truck */ 'lorry' | /** truck with a loading ramp to jump off */ 'ramp';
 export type Guard = 'rail' | 'blocks' | 'painted' | 'stones' | 'sandstone' | 'rubble' | 'basalt' | 'lowwall' | 'masonry' | 'retain';
 
 export interface Theme {
@@ -40,7 +43,7 @@ export interface Theme {
   road: { tint: string; centre: 'double' | 'dash' | 'single' | 'none'; paint: string; edge: string | null; wet?: number; cracks: number; kerb?: boolean; /** cable-car tracks */ rails?: boolean };
   leftHand?: boolean;
   vehicles: VehicleKind[]; paints: string[]; plates?: 'pale' | 'yellow' | 'green';
-  town?: Town; guard: { left?: Guard; right?: Guard }; poles?: boolean; lamps?: number; lampColor?: string;
+  street?: Street; town?: Town; guard: { left?: Guard; right?: Guard }; poles?: boolean; lamps?: number; lampColor?: string;
   weather?: 'rain' | 'snow' | 'leaves' | 'petals';
   chevrons?: boolean;
   extras?: ('stacks' | 'headland' | 'bridge' | 'sugarloaf' | 'bunting' | 'windmill' | 'lighthouse' | 'waterfall' | 'kasbah' | 'tower' | 'port' | 'city' | 'fogsea' | 'village' | 'peaks' | 'fjord')[];
@@ -52,6 +55,8 @@ export interface Course {
 }
 
 const seg = (len: number, turn: number, grade: number): Segment => ({ len, turn, grade });
+/** City blocks, each [length, turn, grade], with a flatter crossing after every one. */
+const blocks = (...l: [number, number, number][]): Segment[] => l.flatMap(([len, turn, grade], i) => [seg(len, turn, grade), ...(i < l.length - 1 ? [{ ...seg(22, 0, .185), cross: true }] : [])]);
 
 export const COURSES: Record<CourseId, Course> = {
   coast: {
@@ -177,22 +182,20 @@ export const COURSES: Record<CourseId, Course> = {
     },
   },
   sanfran: {
-    id: 'sanfran', name: 'Fog Street', place: 'San Francisco', blurb: 'Cable-car hill into the fog', level: 1, heading: 0, endHeight: 6, seed: 83,
-    race: [seg(80, -14, .30), seg(70, 20, .341), seg(70, -20, .279), seg(110, 14, .30), seg(60, -34, .279), seg(56, 26, .30), seg(80, 16, .38), seg(26, 6, .127), seg(70, -24, .36), seg(80, 30, .279), seg(90, -16, .38), seg(26, -5, .127), seg(80, 24, .38), seg(72, -38, .267), seg(64, 28, .267), seg(66, -14, .30), seg(80, -16, .38), seg(26, -5, .127), seg(76, 22, .38), seg(80, -34, .267), seg(90, 16, .355), seg(70, 18, .279)],
-    runout: [seg(115, 16, .115), seg(265, -16, .069)],
+    id: 'sanfran', name: 'Bayview Street', place: 'San Francisco', blurb: 'Weave through city traffic down to the bay', level: 2, heading: 0, endHeight: 3.2, seed: 83,
+    race: blocks([84, 0, .27], [96, 0, .295], [92, 5, .285], [100, 5, .30], [88, 0, .29], [104, -6, .285], [92, -8, .30], [96, 0, .29], [84, 0, .28], [104, 6, .30], [92, 4, .29], [100, -6, .285], [96, 0, .295], [78, 0, .28]),
+    runout: [{ ...seg(24, 0, .12), cross: true }, seg(58, 0, .075), seg(100, 88, .012), seg(198, 0, .008)],
     theme: {
-      light: { az: -48, el: 34, color: [1, .92, .80], power: 5, ambient: .86 },
-      sky: { top: [.07, .22, .50], mid: [.24, .46, .72], low: [.60, .74, .86], glow: [1, .90, .74], cloud: .30, heavy: .1 },
-      haze: { color: [.62, .71, .80], density: .00020, glow: .3, mist: { top: 46, soft: 8, amount: .0060 } }, exposure: .97,
-      left: { kind: 'valley', shelf: 46, run: 120 }, right: { kind: 'valley', shelf: 46, run: 120 }, hills: { height: 60, from: 500, to: 1800 }, sea: true, plain: { level: 5, left: 900, ahead: 520 },
-      ground: { base: '#6a6a40', alt: '#85805a', green: '#4a6428', dirt: '#6a5a48', rock: '#6a5f52', verge: '#a5a096', shrub: '#1e3012', shrubs: .7 },
-      grass: { amount: .5, height: .5, a: '#6f8a3a', b: '#9a9a50', c: '#46692a', bare: .3 },
-      plants: [{ kind: 'broad', every: 9, side: 0, near: 5, far: 9, size: [.9, 1.5], tint: ['#3f6628', '#6a8636'] }, { kind: 'bush', every: 4.5, side: 0, near: 4, far: 9, size: [.7, 1.4], tint: ['#3a6026', '#6c8a3a'] }],
-      rocks: { amount: 0, size: 1, color: '#8a8070' },
-      road: { tint: '#8d8c8e', centre: 'double', paint: '#dba02c', edge: '#e8e4da', cracks: .2, kerb: true, rails: true },
-      birds: ['pigeon', 'gull'], vehicles: ['tram', 'sedan', 'taxi', 'tram', 'hatch', 'coupe', 'estate'], paints: ['#c9c2b2', '#7a2a24', '#35556b', '#8f9aa0', '#2c3034', '#5a7a5c'],
-      town: { style: 'apartments', rows: [{ d: 10, spread: 1.5, every: 13.5, floors: [3, 4], side: 0, chance: .66 }, { d: 32, spread: 5, every: 17, floors: [3, 6], side: 0, chance: .7 }] },
-      guard: { left: 'masonry', right: 'masonry' }, poles: true, extras: ['bridge', 'fogsea', 'city'],
+      light: { az: -37, el: 31, color: [1, .87, .69], power: 8.4, ambient: .6 },
+      sky: { top: [.40, .52, .64], mid: [.76, .80, .81], low: [1, .97, .90], glow: [1, .93, .78], cloud: .3, heavy: .03 },
+      haze: { color: [.90, .87, .80], density: .00062, glow: .4 }, exposure: .96,
+      left: { kind: 'valley', shelf: 330, run: 300 }, right: { kind: 'valley', shelf: 330, run: 300 }, hills: { height: 0, from: 500, to: 1800 }, sea: true,
+      ground: { base: '#8f8a80', alt: '#9d968a', green: '#6f7458', dirt: '#857a6c', rock: '#7d776c', verge: '#a5a096', shrub: '#5a5f48', shrubs: .1 },
+      grass: null, plants: [], rocks: { amount: 0, size: 1, color: '#8a8070' },
+      road: { tint: '#8d8172', centre: 'double', paint: '#dba92c', edge: '#e6e1d6', cracks: .35, kerb: true, rails: true },
+      street: { half: 8.8, free: 6.45, lanes: [1.75, 4.95], park: 7.72, walk: 3.8, cross: 7 },
+      birds: ['pigeon', 'gull'], vehicles: ['taxi', 'sedan', 'coupe', 'taxi', 'estate', 'van', 'pickup', 'hatch', 'sedan', 'suv'], paints: ['#d8d0bc', '#7d241e', '#2f8a86', '#23262b', '#a9adb0', '#d9cf9a', '#24406a', '#c4502e', '#5a6a48', '#6d4a34', '#e6e3dc', '#3d4a55'],
+      guard: {},
     },
   },
   alps: {

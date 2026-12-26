@@ -165,6 +165,15 @@ function card(w: number, h: number, m: THREE.Matrix4, shade: (p: THREE.Vector3) 
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g.toNonIndexed();
 }
 const merge = (l: THREE.BufferGeometry[]) => mergeGeometries(l.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+/** A long palm leaf: it rises from the crown, bends over and hangs, its two halves folded down like a roof. */
+function frond(at: THREE.Vector3, yaw: number, up: number, sag: number, L: number, W: number, shade: number) {
+  const n = 7, pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [], cy = Math.cos(yaw), sy = Math.sin(yaw); let x = 0.05, y = 0, a = up;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, fold = 0.5 + 0.75 * t; for (const q of [-1, 0, 1]) { const out = x + Math.sin(a) * Math.abs(q) * W * 0.5 * Math.sin(fold), hi = y - Math.cos(a) * Math.abs(q) * W * 0.5 * Math.sin(fold), side = q * W * 0.5 * Math.cos(fold); pos.push(at.x + cy * out - sy * side, at.y + hi, at.z + sy * out + cy * side); uv.push(0.5 + q * 0.5, t); const k = shade * (0.62 + 0.45 * t); col.push(k, k, k); }
+    if (i < n) { const b = i * 3; idx.push(b, b + 1, b + 3, b + 1, b + 4, b + 3, b + 1, b + 2, b + 4, b + 2, b + 5, b + 4); } x += (Math.cos(a) * L) / n; y += (Math.sin(a) * L) / n; a -= (sag / n) * (0.55 + 0.95 * t);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals(); const o = g.toNonIndexed(), N = o.attributes.normal; void N; return o;
+}
 /** Tapered limb through some points. */
 function limb(pts: THREE.Vector3[], r0: number, r1: number, sides = 6, steps = 6) {
   const cv = new THREE.CatmullRomCurve3(pts), g = new THREE.TubeGeometry(cv, steps, r0, sides), p = g.attributes.position, uv = g.attributes.uv, c = new THREE.Vector3(), len = cv.getLength();
@@ -172,12 +181,13 @@ function limb(pts: THREE.Vector3[], r0: number, r1: number, sides = 6, steps = 6
   return g.toNonIndexed();
 }
 
-function treeModel(kind: TreeKind, seed: number): Model {
+function treeModel(kind: TreeKind, seed: number, tall = false): Model {
   const r = rng(seed * 131 + kind.length), wood: THREE.BufferGeometry[] = [], far: THREE.BufferGeometry[] = [], leaf: THREE.BufferGeometry[] = [], V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const turn = (e: THREE.Euler, at: THREE.Vector3) => new THREE.Matrix4().makeRotationFromEuler(e).setPosition(at);
   if (kind === 'palm') {
-    const H = 5.6 + r() * 2.6, bend = 0.5 + r() * 1.1, top = V(bend, H, 0); wood.push(limb([V(0, -0.3, 0), V(bend * 0.12, H * 0.33, 0), V(bend * 0.45, H * 0.7, 0), top], 0.17, 0.09, 7, 9));
-    for (let i = 0; i < 30; i++) { const a = i * 2.4 + r() * 0.4, up = 1.25 - (i / 30) * 1.75, L = 2.5 + r() * 0.8; const m = new THREE.Matrix4().makeRotationY(a).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2 - up)).multiply(new THREE.Matrix4().makeTranslation(0, L / 2, 0)); leaf.push(card(1.05, L, new THREE.Matrix4().makeTranslation(top.x, top.y, top.z).multiply(m), (p) => 0.55 + 0.5 * clamp01((p.y - top.y + 1.2) / 2.2), 1)); }
+    const H = tall ? 8.6 + r() * 3.4 : 5.6 + r() * 2.6, bend = tall ? 0.1 + r() * 0.5 : 0.5 + r() * 1.1, top = V(bend, H, 0), n = tall ? 40 : 30; wood.push(limb([V(0, -0.3, 0), V(bend * 0.12, H * 0.33, 0), V(bend * 0.45, H * 0.7, 0), top], tall ? 0.23 : 0.17, tall ? 0.15 : 0.09, 8, 9));
+    if (tall) { for (let i = 0; i < n; i++) { const t = i / n; leaf.push(frond(top, i * 2.4 + r() * 0.4, 1.3 - t * 1.55, 1.35 + r() * 0.5 + t * 0.35, 2.75 + r() * 0.75, 1.15, 1.05 - 0.45 * t)); } for (let i = 0; i < 9; i++) leaf.push(frond(V(top.x, top.y - 0.12, top.z), i * 0.7 + r() * 0.4, -0.75, 0.75, 1.5 + r() * 0.5, 0.8, 0.36)); return { wood: merge(wood), leaf: merge(leaf), tex: 'palm' }; }
+    for (let i = 0; i < n; i++) { const a = i * 2.4 + r() * 0.4, up = 1.25 - (i / n) * (tall ? 2.1 : 1.75), L = (tall ? 2.7 : 2.5) + r() * 0.8; const m = new THREE.Matrix4().makeRotationY(a).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2 - up)).multiply(new THREE.Matrix4().makeTranslation(0, L / 2, 0)); leaf.push(card(1.05, L, new THREE.Matrix4().makeTranslation(top.x, top.y, top.z).multiply(m), (p) => 0.55 + 0.5 * clamp01((p.y - top.y + 1.2) / 2.2), 1)); }
     return { wood: merge(wood), leaf: merge(leaf), tex: 'palm' };
   }
   if (kind === 'banana') {
@@ -230,6 +240,13 @@ function treeModel(kind: TreeKind, seed: number): Model {
 
 const leafMaterial = (map: THREE.Texture) => backlit(new THREE.MeshLambertMaterial({ map, alphaTest: 0.36, alphaToCoverage: true, side: THREE.DoubleSide, vertexColors: true }), 'leaf', /* glsl */ `
   vTip = .35; transformed += .03 * vec3(sin(time*2.7+position.y*3.+root.x), .6*sin(time*3.3+position.x*4.), cos(time*2.3+position.z*3.));`, 0.8);
+
+/** Tall street palms, each where it is told to stand. */
+export function buildPalms(spots: { s: number; x: number; y: number; z: number; size: number; yaw: number }[], tint: [string, string]) {
+  const group = new THREE.Group(), models = [1, 2, 3, 4].map((i) => treeModel('palm', i, true)), wood = new Scatter(110), leaf = new Scatter(110), white = new THREE.Color('white'), a = new THREE.Color(tint[0]), b = new THREE.Color(tint[1]), map = leafSheet('palm');
+  spots.forEach((q, i) => { const m = place(q.x, q.y, q.z, q.yaw, q.size); wood.add(q.s, i % 4, m, white); leaf.add(q.s, i % 4, m, mute(a.clone().lerp(b, (i * 0.37) % 1).multiplyScalar(0.8 + ((i * 0.71) % 1) * 0.35), 0.2)); });
+  wood.build(models.map((m) => m.wood!), new THREE.MeshStandardMaterial({ map: texture('bark'), color: '#a39684', roughness: 1 }), true, group, undefined, () => 900); leaf.build(models.map((m) => m.leaf), leafMaterial(map), true, group, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.36 }), () => 900); return group;
+}
 
 export function buildTrees(land: Land, density: number) {
   const group = new THREE.Group(), track = land.track, T = land.theme, r = rng(21), p = { x: 0, y: 0, z: 0 }, white = new THREE.Color('white');

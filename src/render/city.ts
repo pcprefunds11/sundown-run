@@ -4,7 +4,7 @@ import type { Land } from './land';
 import { patch } from './shared';
 
 /** Walls with rows of windows, drawn from metres so that thousands of buildings cost one draw. */
-function towers(night: boolean) {
+export function towers(night: boolean) {
   return patch(new THREE.MeshStandardMaterial({ roughness: 0.8, envMapIntensity: night ? 0.5 : 1 }), 'city' + (night ? 'n' : 'd'), (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB, vN2; varying float vId;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n{ vec3 k=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)); vB=(position+vec3(.5,0.,.5))*k; vN2=normal; vId=float(gl_InstanceID); }');

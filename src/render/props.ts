@@ -47,7 +47,7 @@ export function buildFlags(land: Land) {
   });
   const mast = new THREE.MeshStandardMaterial({ color: '#1d1b19', roughness: 0.5 }), mg = new THREE.CylinderGeometry(0.018, 0.028, 4.9, 6).translate(0, 2.2, 0);
   for (const base of [0, track.length]) for (const ds of base ? [-46, -24, 0] : [0]) for (const side of [-1, 1]) {
-    const d = side * (ROAD_HALF + 1.15), s = base + ds; track.point(s, d, p);
+    const d = side * (track.half + 1.15), s = base + ds; track.point(s, d, p);
     const f = new THREE.Group(); f.position.set(p.x, land.heightAt(s, d), p.z); f.rotation.y = -track.frame(s).heading;
     const flag = new THREE.Mesh(sg, cloth); flag.position.y = 0.75; flag.castShadow = true;
     const m = new THREE.Mesh(mg, mast); m.castShadow = true; f.add(flag, m); group.add(f);

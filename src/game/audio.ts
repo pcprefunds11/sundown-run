@@ -129,7 +129,7 @@ export class Sound {
   }
   /** Engine and tyre roar, bent in pitch as a car comes and goes; the rush of a real one going by; and its horn. */
   private traffic(p: Passing | null, t: number) {
-    const near = p ? clamp01(1 - Math.abs(p.gap) / 48) : 0, g = near * near, big = p?.kind === 'bus' || p?.kind === 'truck' || p?.kind === 'tram', bend = p ? 343 / (343 - Math.max(-60, Math.min(60, p.gap > 0 ? p.closing : -p.closing)) * 1.6) : 1, side = p ? Math.max(-0.9, Math.min(0.9, (p.side / 5) * (0.4 + near))) : 0;
+    const near = p ? clamp01(1 - Math.abs(p.gap) / 48) : 0, g = near * near, big = p?.kind === 'bus' || p?.kind === 'truck' || p?.kind === 'lorry' || p?.kind === 'ramp' || p?.kind === 'tram', bend = p ? 343 / (343 - Math.max(-60, Math.min(60, p.gap > 0 ? p.closing : -p.closing)) * 1.6) : 1, side = p ? Math.max(-0.9, Math.min(0.9, (p.side / 5) * (0.4 + near))) : 0;
     this.carAir.g.gain.setTargetAtTime(g * (this.loops ? 0.18 : 0.36), t, 0.05); this.carAir.flt.frequency.setTargetAtTime((230 + 330 * near) * bend, t, 0.05); this.carAir.pan.pan.setTargetAtTime(side, t, 0.05);
     const e = this.loops?.engine; if (e) { e.g.gain.setTargetAtTime(g * (big ? 0.62 : 0.42), t, 0.05); e.src.playbackRate.setTargetAtTime((big ? 0.6 : p?.kind === 'cng' || p?.kind === 'kei' ? 1.35 : 0.88 + ((p?.id ?? 0) % 5) * 0.06) * bend, t, 0.05); e.flt.frequency.setTargetAtTime((420 + 2600 * near) * bend, t, 0.06); e.pan.pan.setTargetAtTime(side, t, 0.05); }
     if (!p) return; const fresh = (m: Map<number, number>, secs: number) => { if (t - (m.get(p.id) ?? -99) < secs) return false; m.set(p.id, t); return true; }, meet = p.gap * p.closing > 0 ? p.gap / p.closing : 99;
@@ -141,7 +141,7 @@ export class Sound {
     if (((p.inYourWay && p.closing > 12 && p.gap > 8 && p.gap < 62) || (Math.abs(p.side) < 3.3 && meet < 1.5 && p.closing > 16 && p.id % 2 === 0)) && fresh(this.honked, 7)) this.horn(p.kind, p.id, bend, side);
   }
   private horn(kind: VehicleKind, id: number, bend: number, side: number) {
-    const clip: Clip = kind === 'tram' ? 'bell' : kind === 'bus' || kind === 'truck' ? 'truckhorn' : kind === 'cng' || kind === 'kei' || kind === 'jeep' ? 'beep' : 'horn'; if (this.once(clip, 0.42, { side, rate: bend * (0.94 + (id % 7) * 0.02) })) return;
+    const clip: Clip = kind === 'tram' ? 'bell' : kind === 'bus' || kind === 'truck' || kind === 'lorry' || kind === 'ramp' ? 'truckhorn' : kind === 'cng' || kind === 'kei' || kind === 'jeep' ? 'beep' : 'horn'; if (this.once(clip, 0.42, { side, rate: bend * (0.94 + (id % 7) * 0.02) })) return;
     for (const f of clip === 'truckhorn' ? [185, 233] : [392, 494]) for (const [at, len] of [[0, 0.16], [0.24, 0.55]]) this.sweep(f * bend, f * (at ? 0.93 : 1) * bend, len, 0.075, at, side, 'sawtooth', true);
   }
 
@@ -168,6 +168,10 @@ export class Sound {
   full() { if (!this.ctx) return; this.tone(this.note(4), 0.12, 0.07); this.tone(this.note(7), 0.3, 0.08, 0.09); }
   /** Two riders knock into each other: a dull thud, boards clacking, wheels chirping. `hard` 0 to 1. */
   touch(hard: number) { if (!this.ctx) return; const k = 0.45 + 0.55 * hard; this.sweep(165, 62, 0.16, 0.5 * k); this.burst(520, 190, 0.1, 0.55 * k); for (const [i, t] of [0.02, 0.09, 0.17].entries()) if (i < 1 + 2 * k) { this.sweep(640 - i * 90, 470 - i * 80, 0.05, 0.2 * k, t, i * 0.2 - 0.2, 'triangle'); this.burst(1500, 800, 0.03, 0.22 * k, t); } this.burst(2100, 1500, 0.12 + 0.2 * hard, 0.13 * k, 0.05); }
+  /** Off the edge of the ramp: the wheels go quiet and air takes over. */
+  leap() { if (!this.ctx) return; this.burst(700, 2600, 0.55, 0.3); this.sweep(240, 420, 0.1, 0.16, 0, 0, 'triangle'); }
+  /** All four wheels back on the road. */
+  land(k: number) { if (!this.ctx) return; this.sweep(150, 48, 0.2, 0.35 + 0.4 * k); this.burst(420, 160, 0.12, 0.35 + 0.35 * k); for (const [i, t] of [0.01, 0.07].entries()) { this.sweep(560 - i * 120, 380, 0.05, 0.22, t, i * 0.3 - 0.15, 'triangle'); this.burst(1700, 900, 0.04, 0.24, t); } this.burst(2200, 1300, 0.16, 0.1 * (0.5 + k), 0.03); }
   /** In step with the fall: the board kicks away, hands and shoulder land, the back follows, cloth scrapes along, and the board clatters down. */
   crash() {
     this.burst(900, 300, 0.09, 0.4); this.sweep(520, 300, 0.07, 0.22, 0, 0, 'triangle');

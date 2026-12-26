@@ -12,7 +12,7 @@ function ride(track: Track, skill: number, seed: number) {
   while (!finished(r, track) && t < 500) {
     driveRival(r, skill, track, traffic, t, input);
     stepRider(r, input, track, DT);
-    if (traffic.hits(r, t)) crashRider(r);
+    traffic.lift(r, t, DT); if (traffic.hits(r, t)) crashRider(r);
     top = Math.max(top, r.v * MPH); if (r.slide > 0.5) slid += DT;
     t += DT;
   }
