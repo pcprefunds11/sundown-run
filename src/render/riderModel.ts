@@ -93,7 +93,7 @@ const POSES = {
   cheer: { p: [0.0, 0.96, 0.04], pe: [0.75, 0.0, 0], ce: [0.45, -0.03, 0], he: [0.1, -0.05, 0], hl: [-0.72, 1.62, -0.1], hr: [0.72, 1.68, 0.08], el: [-0.2, -1, 0.3], er: [0.2, -1, 0.3] },
   lost: { p: [0.0, 0.88, 0.1], pe: [0.55, 0.46, 0], ce: [0.32, 0.9, 0], he: [0.05, 0.8, 0], hl: [-0.2, 0.58, -0.24], hr: [0.24, 0.58, -0.2], el: [-0.6, 0.1, 0.8], er: [0.6, 0.1, 0.8] },
   push: { p: [0.02, 0.86, 0.02], pe: [0.2, 0.42, 0], ce: [0.1, 0.6, 0], he: [0.0, 0.1, 0], hl: [-0.4, 0.85, -0.35], hr: [0.4, 0.9, 0.3], el: [-0.6, 0, 1], er: [0.6, 0, 1] },
-  grab: { p: [-0.1, 0.48, 0.14], pe: [0.75, 0.9, 0.12], ce: [0.95, 1.2, 0.3], he: [0.1, 0.2, 0], hl: [-0.7, 0.98, 0.05], hr: [0.25, 0.2, -0.04], el: [-0.5, -0.3, 1], er: [0.9, 0.3, 0.3] },
+  grab: { p: [-0.2, 0.43, 0.04], pe: [1.25, 0.5, 0.05], ce: [1.3, 0.95, 0.22], he: [0.75, 0.25, 0], hl: [-0.42, 0.98, -0.6], hr: [0.25, 0.2, -0.04], el: [-1, 0, 0.05], er: [-0.7, 0.1, 0.7] },
   reach: { p: [-0.02, 0.76, 0.12], pe: [0.42, 0.55, 0], ce: [0.2, 0.74, 0], he: [0.04, 0.16, 0], hl: [-0.66, 0.92, -0.2], hr: [0.68, 0.96, 0], el: [-0.5, -0.2, 1], er: [0.5, -0.2, 1] },
 } satisfies Record<string, Pose>;
 type PoseName = keyof typeof POSES;
@@ -111,7 +111,7 @@ export interface RiderLook { body: BodyKind; skin: 'caucasian' | 'asian' | 'afri
 export type Ending = 'won' | 'lost' | null;
 export interface RiderMotion { v: number; lat: number; steer: number; tuck: number; slide: number; slideDir: number; push: number; crash: number; /** which way a fall goes: 1 = over the right shoulder */ side?: number; boost?: number; /** after the finish: arms up, or head down */ end?: Ending; /** shaken by another rider, 0 to 1, and where in the to and fro */ wobble?: number; sway?: number; /** off the ground, 0 to 1, and how steep a ramp is on top of the road */ air?: number; climb?: number; /** seconds since the ramp, and how long the whole jump takes */ aloft?: number; airtime?: number; idle: boolean }
 
-const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3() };
+const tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), q: new THREE.Quaternion() };
 const eul = new THREE.Euler();
 const M1 = new THREE.Matrix4(), M2 = new THREE.Matrix4();
 function basis(m: THREE.Matrix4, dir: THREE.Vector3, fwd: THREE.Vector3) {
@@ -136,7 +136,7 @@ export class RiderModel {
   private shaken = 0; private tilt = 0; private pose = FLAT.stand.slice();
   private target = new Float32Array(this.pose.length);
   private yaw = 0; private roll = 0; private spin = 0; private stride = 0; private kick = 0;
-  private wind = { value: new THREE.Vector3() }; private sway = { value: new THREE.Vector3() }; private swing = new THREE.Vector3(); private was = new THREE.Vector3(); private seen = false; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
+  private wind = { value: new THREE.Vector3() }; private sway = { value: new THREE.Vector3() }; private legAt = { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }; private legTurn = { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }; private over = { value: 0 }; private swing = new THREE.Vector3(); private was = new THREE.Vector3(); private seen = false; private jets: THREE.Group[] = []; private fire = 0; private glow!: THREE.Mesh;
   private len = { uarm: 0, farm: 0, thigh: 0, shin: 0 }; private sole = 0;
   /** left and right: how firmly the palm is pressed on the road */ private press = [0, 0]; /** how much lower the body goes so that the hand gets there */ private sink = 0; private lack = 0; private hot!: THREE.Mesh;
 
@@ -149,11 +149,13 @@ export class RiderModel {
     this.sole = this.bind[B.footL].y - parts.shoes.boundingBox!.min.y;
     this.root.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(this.bones);
+    const thigh = { value: measure(parts['jeans' + lod], this.bind) }; thigh.value[2].z = look.body === 'f' ? 0.13 : 0.075; // how wide the seat is tucked in under the shirt
+
     const cloth = (m: THREE.MeshStandardMaterial, kind: 'SHIRT' | 'JEANS') => patch(m, 'cloth' + kind, (s) => {
-      s.uniforms.time = time; s.uniforms.wind = this.wind; s.uniforms.sway = this.sway;
+      s.uniforms.time = time; s.uniforms.wind = this.wind; s.uniforms.sway = this.sway; s.uniforms.legAt = this.legAt; s.uniforms.legTurn = this.legTurn; s.uniforms.over = this.over; s.uniforms.thigh = thigh;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n#define ${kind}\n${CLOTH}`)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nfloat clothF = billow(position); objectNormal = billowNormal(position, objectNormal, clothF); vFold = clothF;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = drape(position, normal, clothF);');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = drape(position, normal, clothF);').replace('#include <skinning_vertex>', '#include <skinning_vertex>\n#ifdef SHIRT\ntransformed = overLegs(transformed, position);\n#else\ntransformed = seat(transformed, position);\n#endif');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFold, vCrease;')
         .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= 1. - .34*vCrease;');
     });
@@ -164,7 +166,7 @@ export class RiderModel {
     const folds = texture('cloth-n');
     add(parts['shirt' + lod], cloth(new THREE.MeshStandardMaterial({ map: shirtTexture(look.shirt, look.accent), normalMap: folds, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.93, side: THREE.DoubleSide }), 'SHIRT'));
     add(parts['jeans' + lod], cloth(new THREE.MeshStandardMaterial({ map: jeansTexture(), color: look.jeans, normalMap: folds, normalScale: new THREE.Vector2(1.35, 1.35), aoMap: texture('cloth-ao'), aoMapIntensity: 0.6, roughness: 0.94 }), 'JEANS'));
-    add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
+    slim(parts.skin, parts['shirt' + lod], this.bind); add(parts.skin, new THREE.MeshStandardMaterial({ map: texture(`skin-${look.skin}-${look.body}`), roughness: 0.58 }));
     fist(parts.gloves, HANDS[1], this.bind[B.handR]); this.glove = add(parts.gloves, new THREE.MeshStandardMaterial({ color: '#1b1a1b', roughness: 0.72 }));
     add(parts.shoes, new THREE.MeshStandardMaterial({ map: texture('shoes'), color: '#8f8a86', roughness: 0.8 }));
 
@@ -312,7 +314,7 @@ export class RiderModel {
       const hip = tmp.a.copy(bv(B.thighL + o3)).sub(bv(B.hips)).applyQuaternion(qh).add(pelvis).clone();
       const fq = new THREE.Quaternion().setFromAxisAngle(AXIS, down ? 0 : this.roll); if (!down) fq.multiply(this.held).multiply(turn.setFromAxisAngle(AXIS, tilt * (1 - this.kick * (o3 ? 1 : 0)))); fq.multiply(turn.setFromAxisAngle(UP, -f.yaw)); if (down) fq.multiply(turn.setFromAxisAngle(SIDE, -F[FEET + (o3 ? 9 : 4)])); // the body leans, the deck leans less: soles follow the deck
       const ankle = new THREE.Vector3(0, this.sole, 0.035).applyQuaternion(fq).add(f.pos);
-      const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw)); if (!down && !o3 && act.grab > 0) knee.normalize().lerp(tmp.b.set(-0.62, 0.35, -0.7), act.grab); // the front knee beside the chest, not in it
+      const knee = new THREE.Vector3(Math.sin(f.yaw), 0.25, -Math.cos(f.yaw)); if (!down && act.grab > 0) knee.normalize().lerp(tmp.b.set(0.8, 0.42, o3 ? 0.5 : -0.5), act.grab); // a deep squat: the knees apart, the chest between them
       this.limb(B.thighL + o3, B.shinL + o3, hip, ankle, knee, this.len.thigh, this.len.shin, 1); put(B.footL + o3, ankle, fq);
     };
     leg(0, L); leg(3, Rf);
@@ -337,6 +339,9 @@ export class RiderModel {
       q[B.handL + o3].position.copy(wrist); q[B.handL + o3].quaternion.copy(q[B.farmL + o3].quaternion); if (hold > 0) q[B.handL + o3].quaternion.slerp(grip, hold); else if (!down) this.lay(o3 ? 1 : 0);
     };
     arm(0, 12, 18); arm(3, 15, 21);
+    [B.thighL, B.thighR, B.hips].forEach((b, i) => { const p = q[b].position, r = q[b].quaternion; this.legAt.value[i].set(p.x, p.y, p.z, 0); this.legTurn.value[i].set(r.x, r.y, r.z, r.w); }); [B.thighL, B.thighR].forEach((b, i) => { // how far each thigh is raised from the way it hangs: none when standing, all from a light crouch on
+      const hang = tmp.a.copy(this.bind[b + 1]).sub(this.bind[b]).normalize(), up = tmp.b.copy(hang).applyQuaternion(q[b].quaternion).applyQuaternion(tmp.q.copy(q[B.hips].quaternion).invert()); this.legAt.value[i].w = smoothstep(0.6, 0.9, hang.angleTo(up));
+    }); this.over.value = Math.max(this.legAt.value[0].w, this.legAt.value[1].w);
     this.glove.morphTargetInfluences![0] = down ? 0 : act.grab;
     // The nitro bottles sit in the palms and point backwards.
     this.jets.forEach((j, i) => { j.visible = this.fire > 0.03; if (!j.visible) return; j.position.copy(q[i ? B.handR : B.handL].position); j.position.y -= 0.045; j.position.z += 0.07; j.rotation.set(0.12, (i ? -1 : 1) * 0.1, 0); j.scale.setScalar(Math.min(1, this.fire * 3) * (i ? 1 - act.grab : 1) + 1e-4); (j.children[1] as THREE.Mesh).scale.set(1, 1, this.fire * (0.85 + 0.2 * Math.sin(t * 71 + i * 2) + 0.1 * Math.sin(t * 113))); });
@@ -451,16 +456,55 @@ const CLOTH = /* glsl */ `
     vCrease=clamp((around*.25-f)*420.,0.,1.);
     return normalize(n-(g-n*dot(n,g))*1.15);
   }
+  uniform float over; uniform vec4 legAt[3], legTurn[3], thigh[3]; // thigh: direction and length, thickness above and below, middle and the height of the hips
+  vec3 turned(vec3 v, vec4 q){ return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+  #ifndef SHIRT
+  // Between the legs the bones pull the trousers both ways in a deep squat: there they stay with the pelvis.
+  vec3 seat(vec3 p, vec3 o){ float k=over*smoothstep(.095,.045,abs(o.x))*smoothstep(-.19,-.1,o.y-thigh[2].w); return k<=0.?p:mix(p,legAt[2].xyz+turned((o-vec3(0.,thigh[2].w,0.))*vec3(1.,.6,.66),legTurn[2]),k); }
+  #else
+  // Where the hem meets a raised thigh it ends behind it: a point in or close to the leg goes to its middle, so that no edge comes out again on the other side. p = after the bones, o = as sewn.
+  vec3 overLegs(vec3 p, vec3 o){
+    if(over<.01||o.y>thigh[2].w+.19) return p;
+    for(int i=0;i<2;i++){
+      float side=i==0?-1.:1.; vec4 q=legTurn[i]; vec3 v=turned(p-legAt[i].xyz,vec4(-q.xyz,q.w)), axis=thigh[0].xyz*vec3(-side,1.,1.); float L=thigh[0].w; // the leg as it stands
+      float t=dot(v,axis)/L, near=smoothstep(-.2,.02,t)*smoothstep(1.15,.95,t); if(near<=0.) continue;
+      vec3 c=axis*t*L+vec3(-side*thigh[2].x,0.,thigh[2].y); vec2 r=mix(thigh[1].xy,thigh[1].zw,clamp(t,0.,1.)), e=vec2(v.x-c.x,v.z-c.z)/r; float d=length(e);
+      vec2 w=c.xz+e*r*mix(1.,.42,smoothstep(1.55,1.15,d)*near*legAt[i].w); p=legAt[i].xyz+turned(vec3(w.x,v.y,w.y),q);
+    }
+    return p;
+  }
+  #endif
   vec3 drape(vec3 p, vec3 n, float f){
     #ifdef SHIRT
       float arm=smoothstep(.195,.25,abs(p.x))*smoothstep(1.08,1.16,p.y), low=smoothstep(1.14,.90,p.y)*(1.-arm);
       vec3 o=outwards(p); p+=mix(normalize(mix(n,o,.6)),n,arm)*f; p.y-=low*(.045*smoothstep(-.07,.02,p.z)-.01); p+=o*low*.017+n*arm*.007*smoothstep(.2,.3,abs(p.x));
       vec3 swing=sway*smoothstep(1.38,.92,p.y)*(1.-arm*.6); p+=swing-o*min(dot(swing,o),0.); // cloth swings away from the body or along it, never into it
     #else
-      p+=n*f;
+      p+=n*f; p-=n*over*(.02+.08*thigh[2].z)*smoothstep(0.,.06,p.z)*smoothstep(thigh[2].z+.06,thigh[2].z,abs(p.x))*smoothstep(-.17,-.06,p.y-thigh[2].w); float waist=over*smoothstep(-.03,.04,p.y-thigh[2].w); p.xz=mix(p.xz,p.xz*.74,waist); // out of sight below the shirt, also when the hips fold
     #endif
     return p;
   }`;
+
+/** Upper arms a little thinner where the sleeves cover them, so that no skin shows through the cloth. */
+function slim(skin: THREE.BufferGeometry, shirt: THREE.BufferGeometry, bind: THREE.Vector3[]) {
+  if (skin.userData.slim) return; skin.userData.slim = true;
+  const p = skin.attributes.position, s = shirt.attributes.position, v = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const [a, b] of [[B.uarmL, B.farmL], [B.uarmR, B.farmR]]) {
+    const from = bind[a], to = tmp.d.copy(bind[b]).sub(from), L = to.length(), side = Math.sign(from.x); to.divideScalar(L); let end = 0;
+    const along = (i: number, q: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => { v.fromBufferAttribute(q, i); if (v.x * side < 0.15) return NaN; const t = tmp.e.copy(v).sub(from).dot(to); c.copy(from).addScaledVector(to, t); return v.distanceTo(c) < 0.11 ? t / L : NaN; };
+    for (let i = 0; i < s.count; i++) { const t = along(i, s); if (t > end && t < 1) end = t; }
+    for (let i = 0; i < p.count; i++) { const t = along(i, p); if (t < end - 0.02) { v.lerp(c, 0.3 * (1 - smoothstep(end - 0.2, end - 0.02, t))); p.setXYZ(i, v.x, v.y, v.z); } }
+  }
+  p.needsUpdate = true;
+}
+
+/** The left thigh in its trousers: direction and length, half width and half depth at the top and at the knee, then its middle beside the bone and the height of the hips. */
+export function measure(jeans: THREE.BufferGeometry, bind: THREE.Vector3[]) {
+  const at = bind[B.thighL], axis = bind[B.shinL].clone().sub(at), L = axis.length(), p = jeans.attributes.position, v = new THREE.Vector3(); axis.divideScalar(L);
+  const box = (a: number, b: number) => { const o = new THREE.Box3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); if (v.x > 0) continue; v.sub(at); const t = v.dot(axis); if (t > a * L && t < b * L) o.expandByPoint(v.addScaledVector(axis, -t)); } return o; };
+  const a = box(0.2, 0.45), b = box(0.85, 1), A = a.getSize(new THREE.Vector3()).multiplyScalar(0.5), Z = b.getSize(new THREE.Vector3()).multiplyScalar(0.5), c = a.getCenter(new THREE.Vector3()), M = 0.006;
+  return [new THREE.Vector4(axis.x, axis.y, axis.z, L), new THREE.Vector4(A.x + M, A.z + M, Z.x + M, Z.z + M), new THREE.Vector4(c.x, c.z, 0, bind[B.hips].y)];
+}
 
 function gripShape() {
   const s = new THREE.Shape(), L = 0.5, W = 0.118;

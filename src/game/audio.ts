@@ -12,7 +12,7 @@ const AIR: Record<CourseId, Air> = {
 };
 /** The vehicle closest to you: metres ahead, how fast the gap closes, metres to your right. */
 export interface Passing { id: number; gap: number; closing: number; side: number; kind: VehicleKind; inYourWay: boolean }
-export interface Ride { v: number; tuck: number; slide: number; rough: boolean; boost: number; push: number; riding: boolean; muffled: boolean; racing: boolean; combo: number; car: Passing | null }
+export interface Ride { v: number; tuck: number; slide: number; rough: boolean; boost: number; push: number; riding: boolean; muffled: boolean; racing: boolean; combo: number; car: Passing | null; /** wheels off the road */ air?: boolean }
 interface Layer { src: AudioBufferSourceNode; flt: BiquadFilterNode; g: GainNode; pan: StereoPannerNode }
 
 /** Wind, cloth and small signals are made in the browser; cars, horns, wheels, nitro and birds are recordings (sfx.ts), and so are the songs (tracks.ts). */
@@ -108,23 +108,23 @@ export class Sound {
 
   // ---- Every frame ----
   frame(r: Ride) {
-    const c = this.ctx; if (!c || c.state !== 'running') return; const t = c.currentTime, dt = Math.min(0.1, t - this.last); this.last = t; const k = clamp01(r.v / 36), on = r.riding ? 1 : 0, wob = Math.sin(t * 2.1) * Math.sin(t * 0.83);
+    const c = this.ctx; if (!c || c.state !== 'running') return; const t = c.currentTime, dt = Math.min(0.1, t - this.last); this.last = t; const k = clamp01(r.v / 36), on = r.riding ? 1 : 0, down = r.air ? 0 : on, wob = Math.sin(t * 2.1) * Math.sin(t * 0.83);
     const set = (l: Layer, g: number, f: number) => { l.g.gain.setTargetAtTime(Math.max(0, g), t, 0.07); l.flt.frequency.setTargetAtTime(f, t, 0.09); };
     this.music.frame({ racing: r.racing, boost: r.boost, muffled: r.muffled }); this.birds(dt, 1 - k * 0.6);
     const blow = k * k * 0.34 * (1 - r.tuck * 0.35) + 0.012; set(this.wind, blow * (1 + wob * 0.3), 320 + k * 900 + wob * 90); set(this.gust, blow * 0.8 * (1 - wob * 0.35), 460 + k * 1100 - wob * 120);
     const L = this.loops, half = L ? 0.5 : 1; if (L) {
-      const w = on * Math.min(1, r.v / 5); set(L.roll, w * (0.12 + k * 0.62) * (r.rough ? 1.45 : 1) * (1 - r.slide * 0.45), r.rough ? 1500 : 1700 + k * 5600); L.roll.src.playbackRate.setTargetAtTime(0.55 + k * 0.95 + wob * 0.02 - (r.rough ? 0.15 : 0), t, 0.08);
+      const w = down * Math.min(1, r.v / 5); set(L.roll, w * ROLL * (0.42 + k * 0.62) * (r.rough ? 1.2 : 1) * (1 - r.slide * 0.45), r.rough ? 1900 : 3200 + k * 9000); L.roll.src.playbackRate.setTargetAtTime(0.62 + k * 0.72 + wob * 0.02 - (r.rough ? 0.15 : 0), t, 0.08);
       set(L.skid, on * r.slide * clamp01(r.v / 14) * 0.62, 4200 + r.v * 170); L.skid.src.playbackRate.setTargetAtTime(0.78 + r.v / 80 + 0.04 * Math.sin(t * 9), t, 0.05);
       set(L.nitro, on * r.boost * 0.72, 2600 + r.boost * 8000); L.nitro.src.playbackRate.setTargetAtTime(0.82 + r.boost * 0.34 + wob * 0.03, t, 0.1);
       // The kicking foot scrapes the road once a stroke.
       if (on && r.push > 0.5 && (this.stride -= dt) < 0) { this.stride = 0.82; this.once('push', 0.5, { rate: 0.9 + Math.random() * 0.25, side: -0.1 }); } else if (r.push < 0.2) this.stride = 0.1;
     }
-    set(this.roll, half * on * k * 0.5 * (r.rough ? 1.7 : 1) * (1 - r.slide * 0.5), 90 + k * 230); set(this.tar, half * on * k * (r.rough ? 0.24 : 0.12), r.rough ? 1300 : 1900 + k * 1700);
+    set(this.roll, half * down * k * 0.5 * (r.rough ? 1.7 : 1) * (1 - r.slide * 0.5), 90 + k * 230); set(this.tar, half * down * k * (r.rough ? 0.24 : 0.12), r.rough ? 1300 : 1900 + k * 1700);
     const bite = on * r.slide * clamp01(r.v / 14); set(this.skid, half * bite * 0.27, 900 + r.v * 34); set(this.squeal, half * 0.6 * bite * 0.75 * (0.7 + 0.3 * Math.sin(t * 23)), 760 + r.v * 13 + 60 * Math.sin(t * 31));
     const flap = on * k * k * (1 - r.tuck * 0.55) * 0.11; set(this.cloth, flap, 480 + k * 420); for (const f of this.flutter) f.g.gain.setTargetAtTime(flap * f.k, t, 0.07);
     set(this.jet, half * on * r.boost * 0.42, 420 + r.boost * 900); if (this.lit && r.boost < 0.4) { if (!this.once('vent', 0.5)) this.burst(1800, 300, 0.35, 0.16); this.lit = false; } else if (r.boost > 0.7) this.lit = true;
     // Truck wheels tick over the seams in the road, front pair first.
-    if (on && !r.rough && r.slide < 0.3 && r.v > 3 && (this.seam -= r.v * dt) < 0) { this.seam = 7 + Math.random() * 9; for (const q of [0, 0.72 / r.v]) this.burst(420, 160, 0.05, 0.07 + k * 0.09, q); }
+    if (down && !r.rough && r.slide < 0.3 && r.v > 3 && (this.seam -= r.v * dt) < 0) { this.seam = 9 + Math.random() * 16; const hard = 0.16 + k * 0.2 + Math.random() * 0.1; for (const q of [0, 0.72 / r.v]) if (!this.once('seam', hard, { rate: 0.92 + Math.random() * 0.2, delay: q })) this.burst(420, 160, 0.05, 0.07 + k * 0.09, q); }
     this.traffic(r.riding ? r.car : null, t);
   }
   /** Engine and tyre roar, bent in pitch as a car comes and goes; the rush of a real one going by; and its horn. */
@@ -188,7 +188,7 @@ export class Sound {
   }
 }
 /** At full music volume the band still leaves room for the road. */
-const MUSIC = 1, FX = 1.6;
+const MUSIC = 1, FX = 1.6, /** the wheels are what you hear most of, also over the music and on a phone */ ROLL = 0.65;
 /** A fifth of a second of nothing, as a sound file. */
 function silence() {
   const n = 1600, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), put = (at: number, s: string) => [...s].forEach((c, i) => (b[at + i] = c.charCodeAt(0)));

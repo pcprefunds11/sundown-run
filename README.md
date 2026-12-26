@@ -95,4 +95,5 @@ The songs were trimmed, looped and levelled for this game. The same credits are 
 - **Raving Energy (faster), Vadodora Chill Mix** by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - **Maximum Overdrive** by [Bogart VGM](https://www.facebook.com/BogartVGM/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), from [OpenGameArt.org](https://opengameart.org/content/maximum-overdrive)
 - **Eagle calls** by [pla1554alaska](http://www.youtube.com/user/pla1554alaska), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), from [OpenGameArt.org](https://opengameart.org/content/bald-eagle-screams)
+- **Rolling wheels** (part of the sound): Office Chair Roll Sfx by Nicole Marie T, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [OpenGameArt.org](https://opengameart.org/content/office-chair-roll-sfx-sound-effect), edited
 - All other recorded effects are public domain (CC0). Sources: `src/assets/CREDITS.md`.

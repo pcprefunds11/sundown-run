@@ -306,7 +306,7 @@ class Game {
       a.tag.style.transform = `translate(${a.x}px, ${a.y}px) translate(-50%, -100%)`;
     });
     if (this.finish === null) { this.hud.update(me, this.scoring, this.t); this.hud.map(this.track, me, this.traffic, Math.max(0, this.t), [...this.others.values()].map((o) => o.r)); if (this.others.size && (this.room || this.t > 0)) this.hud.place(this.t < 0 ? this.notice : `${ordinal(ahead + 1)} of ${this.others.size + 1}`); }
-    this.sound.frame({ v: this.t < 0 || (this.paused && !this.room) ? 0 : me.v, tuck: me.tuck, slide: me.crash > 0 ? 0 : me.slide, rough: me.offroad || me.crash > 0, boost: me.boost, push: me.push, riding: this.t >= 0 && !(this.paused && !this.room), muffled: this.paused || me.crash > 0, racing: this.mode === 'race', combo: this.mode === 'race' ? this.scoring.times : 1, car: this.nearestCar() });
+    this.sound.frame({ v: this.t < 0 || (this.paused && !this.room) ? 0 : me.v, tuck: me.tuck, slide: me.crash > 0 ? 0 : me.slide, rough: me.offroad || me.crash > 0, boost: me.boost, push: me.push, riding: this.t >= 0 && !(this.paused && !this.room), muffled: this.paused || me.crash > 0, racing: this.mode === 'race', combo: this.mode === 'race' ? this.scoring.times : 1, car: this.nearestCar(), air: me.air > 0 });
   }
 
   private nearestCar(): Passing | null {
@@ -366,7 +366,7 @@ class Game {
       h('div', { class: 'grow' }), this.keys(), this.settings(), this.credits());
   }
   private credits() {
-    return h('details', { class: 'credits' }, h('summary', {}, 'Music and sound credits'), ...CREDITS.map((c) => h('p', {}, Object.values(SONGS).filter((t) => t.by === c.by).map((t) => t.title).join(', '), ' by ', out(c.by, c.link), ', ', out(c.licence, c.terms), ', edited')), h('p', {}, 'Eagle calls by ', out('pla1554alaska', 'http://www.youtube.com/user/pla1554alaska'), ', ', out('CC BY 3.0', 'https://creativecommons.org/licenses/by/3.0/'), ', edited'));
+    return h('details', { class: 'credits' }, h('summary', {}, 'Music and sound credits'), ...CREDITS.map((c) => h('p', {}, Object.values(SONGS).filter((t) => t.by === c.by).map((t) => t.title).join(', '), ' by ', out(c.by, c.link), ', ', out(c.licence, c.terms), ', edited')), h('p', {}, 'Eagle calls by ', out('pla1554alaska', 'http://www.youtube.com/user/pla1554alaska'), ', ', out('CC BY 3.0', 'https://creativecommons.org/licenses/by/3.0/'), ', edited'), h('p', {}, 'Rolling wheels: Office Chair Roll Sfx by ', out('Nicole Marie T', 'https://opengameart.org/content/office-chair-roll-sfx-sound-effect'), ', ', out('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'), ', edited'));
   }
   private keys() {
     return h('div', {}, h('div', { class: 'keys' }, ...([['A D', 'steer'], ['W', 'tuck'], ['S', 'slide'], ['Shift', 'nitro'], ['R', 'restart']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t))),

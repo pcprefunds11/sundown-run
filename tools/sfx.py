@@ -35,9 +35,22 @@ O['truckhorn'] = (peak(np.tanh(mix(honk(.52, .42), honk(.655, .53) * .8, honk(.7
 O['beep'] = (peak(mix(honk(1.42, .10), at(.21, honk(1.42, .10)), at(.42, honk(1.42, .24))), .7), False, 0)
 def ding(f, s=1.3): t = t_(s); return sum(v * np.sin(2 * np.pi * f * k * t + k) * np.exp(-t * q) for k, v, q in ((1, .7, 3.2), (2.02, .5, 5), (2.76, .42, 7), (4.1, .3, 11), (5.4, .2, 16), (8.2, .12, 30))) * np.minimum(1, t * 900)
 O['bell'] = (peak(mix(ding(1180), at(.17, ding(1180)), at(.62, ding(1180)), at(.79, ding(1180))), .7), False, 0)
-# Wheels on asphalt: a rolling ball for the rumble, a rolling loop for the hum, and grit.
+# Wheels on asphalt: a rolling ball for the rumble, hard wheels and tyres for the roar, and the grain of the road.
 b1 = np.tanh(band(load('x_qubodup-bowling-roll/qubodup-bowling-roll/qubodup-bowling_roll-nofadeout.ogg', .75, 3.45), 60, 2600) * 1.1); b2 = band(np.tile(load('x_sfx_loops/rolling.ogg'), 3), 120, 4000)[:len(b1)]; g = band(noise(len(b1) / R), 1200, 6500) * (.6 + .8 * smooth(len(b1) / R, 34)[:len(b1)])
-O['roll'] = (rms(loop(b1 / b1.std() * .75 + b2 / b2.std() * .55 + g / g.std() * .34, 2.3), -17), True, 0)
+own = np.random.default_rng(11)
+def grains(x, a, b, s, size=.17): # a few steady moments of a recording, overlapped at random into as much as is needed
+    n = int(size * R); w = np.sin(np.linspace(0, np.pi, n)) ** 2; out = np.zeros(int(s * R) + n)
+    for i in range(0, len(out) - n, n // 4):
+        k = int(own.uniform(a * R, b * R - n)); g = x[k:k + n]; out[i:i + n] += g / (g.std() + 1e-9) * w
+    return out[n // 2:n // 2 + int(s * R)]
+def even(x): return x / x.std()
+S = 4.4; hard = even(band(grains(band(load('office-chair-roll.wav'), 150), .9, 1.85, S), 300, 9000)); tyre = even(band(grains(band(load(G), 200), 9.6, 12, S), 450, 8000)) # hard wheels on a floor, tyres on asphalt
+n = own.standard_normal(int(S * R)); u = own.random(len(n)); stones = even(band(np.where(u < 260 / R, own.standard_normal(len(n)) * 30, 0) + n * .25, 900, 7000)) # the grain of the road
+low = np.tile(loop(b1 / b1.std() * .75 + b2 / b2.std() * .55 + g / g.std() * .34, 2.3), 2)[:len(n)]
+O['roll'] = (rms(loop(hard * .8 + tyre * .75 + stones * .5 + even(low) * .55, 4, .35), -15), True, 0)
+def knock(): # a wheel over a seam: urethane, truck and deck
+    t = t_(.16); return sum(v * np.sin(2 * np.pi * f * t + f) * np.exp(-t * q) for f, q, v in ((205, 34, .8), (430, 48, .9), (910, 70, .7), (1730, 95, .5), (2950, 130, .3))) * np.minimum(1, t * 4000) + band(own.standard_normal(int(.16 * R)), 1500, 8000)[:len(t)] * np.exp(-t * 210) * .5
+O['seam'] = (peak(fade(knock(), .0005, .03), .8), False, 0)
 # Urethane sliding sideways: a few wandering resonances that stick and slip.
 def slide(s):
     out = np.zeros(int(s * R)); n = noise(s); B = 256
