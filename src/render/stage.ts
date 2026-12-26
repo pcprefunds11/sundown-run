@@ -26,6 +26,7 @@ import { LOOKS, RiderModel, type RiderMotion } from './riderModel';
 import { SUN, installHaze, noiseTexture, setLight, time } from './shared';
 import { Sky } from './sky';
 import { Smoke } from './smoke';
+import { Sparks } from './sparks';
 
 export type Quality = 'low' | 'medium' | 'high';
 // high is made for phones from about 2022 on and for ordinary computers; medium and low are for older ones.
@@ -42,7 +43,7 @@ export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.15, 11000);
-  readonly smoke = new Smoke();
+  readonly smoke = new Smoke(); readonly sparks = new Sparks(); private eye = new THREE.Vector3(); private eyeWas = new THREE.Vector3(); private touched = new Set<string>();
   world!: World;
   private post: Post; private sky: Sky | null = null; private noise = noiseTexture(); private sun = new THREE.DirectionalLight();
   private weather: ReturnType<typeof makeWeather> | null = null; private bulbs: THREE.PointLight[] = []; private cars: Cars | null = null; private parked: ParkedCars | null = null; private people: People | null = null; private street: StreetSet | null = null; birds: Birds | null = null; private was = 0; /** A flock leaves the barrier beside you. */ onFlutter: Birds['onFlutter'] = () => {}; private riders = new Map<string, RiderModel>();
@@ -66,7 +67,7 @@ export class Stage {
     this.scene.fog = this.fog; this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(q.shadow, q.shadow); const c = this.sun.shadow.camera; c.left = c.bottom = -q.span; c.right = c.top = q.span; c.near = 1; c.far = 300;
     this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.055; this.sun.shadow.radius = 1.4; this.sun.shadow.intensity = 1;
-    this.scene.add(this.sun, this.sun.target, this.smoke.mesh);
+    this.scene.add(this.sun, this.sun.target, this.smoke.mesh, this.sparks.mesh);
     this.post = new Post(this.renderer, { samples: q.samples, blurSteps: q.blur, rays: q.rays, contact: q.contact });
     this.resize(); addEventListener('resize', () => this.resize());
   }
@@ -74,7 +75,7 @@ export class Stage {
   resize() {
     const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, Q[this.quality].dpr) * this.scale;
     this.renderer.setPixelRatio(r); this.renderer.setSize(w, h, false); this.canvas.style.width = '100%'; this.canvas.style.height = '100%';
-    const px = Math.floor(w * r), py = Math.floor(h * r); this.post.resize(px, py); this.smoke.viewHeight = py;
+    const px = Math.floor(w * r), py = Math.floor(h * r); this.post.resize(px, py); this.smoke.viewHeight = this.sparks.viewHeight = py;
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
@@ -147,12 +148,20 @@ export class Stage {
     if (Math.abs(r.d) > this.world.track.half + 0.3) root.position.y = Math.max(root.position.y - 0.05, this.world.land.heightAt(r.s, r.d) + 0.05);
     const h = r.h ?? 0; root.position.y += h; model.climb = damp(model.climb, m.climb ?? 0, m.climb ? 22 : 5, dt);
     root.quaternion.setFromEuler(slope.set(Math.atan(model.climb) - Math.atan(f.grade), -f.heading, 0, 'YXZ')).multiply(spin.setFromAxisAngle(UP, -r.psi)); // turned within the slope, so that the board lies flat on it
-    model.update(m, dt);
+    model.update(m, dt); this.scrape(id, model, m, dt);
     if ((m.slide > 0.35 || (m.crash > 0 && m.crash < TUNE.crashTime - 0.8)) && m.v > 5) {
       const h = f.heading + r.psi, n = m.v > 14 ? 2 : 1;
       for (let i = 0; i < n; i++) this.smoke.puff(root.position, Math.sin(h) * m.v * 0.55, -Math.cos(h) * m.v * 0.55, m.crash > 0 || Math.abs(r.d) > this.world.track.half ? 1 : 0, 0.75);
     } else if (Math.abs(r.d) > this.world.track.half && m.v > 4 && !h) this.smoke.puff(root.position, 0, 0, 1);
     return model;
+  }
+
+  /** A slide puck on the road: sparks fly, most when it first touches down. */
+  private scrape(id: string, model: RiderModel, m: RiderMotion, dt: number) {
+    const at = tmpAt, hard = m.crash > 0 || m.v < 5 ? 0 : model.scrape(at), n = time.value; if (!hard) { this.touched.delete(id); model.heat = 0; return; }
+    const k = Math.min(1.2, m.v / 26), flicker = 0.75 + 0.25 * Math.sin(n * 31 + model.root.id) + 0.3 * Math.sin(n * 17.3 + model.root.id * 2), first = this.touched.has(id) ? 0 : 34; this.touched.add(id);
+    const up = tmpUp.set(0, 1, 0).applyQuaternion(model.root.quaternion), way = tmpWay.set(0, 0, -1).applyQuaternion(model.root.quaternion), many = hard * (0.25 + 0.75 * k) * Math.max(0.2, flicker) * (this.quality === 'low' ? 240 : 520) * dt + first * k;
+    this.sparks.spray(at, up, way, m.v, Math.floor(many + Math.random())); model.heat = hard * k * (0.7 + 0.5 * flicker);
   }
 
   /** The view jumps: do not glide or smear across. */
@@ -193,6 +202,7 @@ export class Stage {
   render(dt: number, raceTime: number, focusS: number, adapt = true) {
     time.value += dt; if (adapt) this.adapt(dt);
     this.cars?.update(raceTime, focusS); this.parked?.update(focusS); this.people?.update(focusS); this.street?.update(this.camera.position, this.quality === 'low' ? 6 : 95); this.smoke.update(dt);
+    if (dt > 0) this.eye.copy(this.camera.position).sub(this.eyeWas).divideScalar(dt).clampLength(0, 45); this.eyeWas.copy(this.camera.position); this.sparks.update(dt, this.eye);
     if (dt > 0) { const v = Math.max(0, Math.min(45, (focusS - this.was) / dt)); this.was = focusS; this.birds?.update(dt, time.value, focusS, v); }
     const cam = this.camera; cam.updateMatrixWorld();
     this.sky?.mesh.position.copy(cam.position); this.ocean?.position.set(cam.position.x, 0, cam.position.z); this.weather?.follow(cam.position);
@@ -229,7 +239,7 @@ export class Stage {
   }
 }
 
-const slope = new THREE.Euler(), spin = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+const slope = new THREE.Euler(), spin = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), tmpAt = new THREE.Vector3(), tmpUp = new THREE.Vector3(), tmpWay = new THREE.Vector3();
 
 /** Frees everything a map put on the graphics card. */
 function discard(root: THREE.Object3D) {
